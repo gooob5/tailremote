@@ -6,7 +6,9 @@
  * "input" data channel in the same messages the macOS and Windows hosts send:
  *   {"type":"clipboard-text","text":"..."}   text <= 64 KiB
  *   {"type":"clipboard-text","fetch":true}  text <= 2 MiB (viewer GETs /api/clipboard)
- *   {"type":"clipboard-rich"}               non-text content (images, files)
+ *   {"type":"clipboard-file",...}           a copied file (first of a text/uri-list),
+ *                                           served once asked by /api/files/download
+ *   {"type":"clipboard-rich"}               other non-text content (images...)
  * Backends with an owner-change signal (GNOME/Mutter, X11/XFixes) are read
  * only after a change; others (portal/wl-paste) are polled once a second.
  * Not started on the original Hyprland backend.
@@ -32,6 +34,18 @@ typedef enum {
 tr_clipmsg_kind_t tr_clipwatch_classify(const char *mime, const uint8_t *data, size_t len);
 /* Pure: FNV-1a over mime + data, for change detection. */
 uint64_t tr_clipwatch_hash(const char *mime, const uint8_t *data, size_t len);
+
+/* Pure: first local file path in a text/uri-list ("file:///p" or
+ * "file://localhost/p", percent-decoded, absolute, no NUL). Comment lines
+ * starting with '#' are skipped. Returns false when there is none. */
+bool tr_clipwatch_first_file(const uint8_t *uri_list, size_t len, char *out, size_t cap);
+
+/* Host -> viewer file offer ("clipboard-file"): the download token table.
+ * Tokens are 128-bit random hex; the 8 most recent offers stay valid.
+ * Returns false for unknown tokens or files that are no longer regular. */
+bool tr_clipwatch_register_download(const char *path, char *token_out, size_t cap);
+bool tr_clipwatch_lookup_download(const char *token, char *path, size_t path_cap,
+                                  char *name, size_t name_cap);
 
 void tr_clipwatch_start(tr_host_t *host);
 void tr_clipwatch_stop(void);

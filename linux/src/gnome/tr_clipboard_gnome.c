@@ -53,7 +53,8 @@ int tr_clipboard_gnome_read(char *mime_out, size_t mime_cap, uint8_t **data_out,
         bool text = strncmp(chosen, "text/", 5) == 0 || strcmp(chosen, "UTF8_STRING") == 0 ||
                     strcmp(chosen, "STRING") == 0 || strcmp(chosen, "TEXT") == 0;
         snprintf(mime_out, mime_cap, "%s",
-                 text && strcmp(chosen, "text/html") != 0 ? "text/plain;charset=utf-8" : chosen);
+                 text && strcmp(chosen, "text/html") != 0 && strcmp(chosen, "text/uri-list") != 0
+                     ? "text/plain;charset=utf-8" : chosen);
     }
     return rc;
 }

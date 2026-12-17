@@ -13,6 +13,7 @@
 import { chromium } from 'playwright';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const URL0 = process.env.TR_URL || 'http://127.0.0.1:7442';
@@ -119,6 +120,8 @@ page.on('response', (r) => {
   // After a host restart the viewer's old session id is gone: 404s on it are expected.
   if (restarting && r.status() === 404 && p.startsWith('/api/sessions/')) return;
   if (expectedHttpErrors.has(p) && r.request().method() === 'POST') return;
+  // The deliberate bad-token download probe below.
+  if (r.status() === 404 && p === '/api/files/download' && new URL(r.url()).searchParams.get('token') === '0'.repeat(32)) return;
   http404.push(r.status() + ' ' + p);
 });
 
@@ -228,7 +231,7 @@ check(r.json?.text === clipText, 'GET /api/clipboard round trip', JSON.stringify
 // Host -> viewer: a copy made on the host desktop is pushed to the viewer.
 if (process.env.TR_HOST_COPY_CMD) {
   const dcMsgs = () => page.evaluate(() => window.__trDcMsgs.filter((m) => /^clipboard/.test(m.type)));
-  const hostCopy = (text) => execSync(process.env.TR_HOST_COPY_CMD, { input: text, timeout: 10000 });
+  const hostCopy = (text, type) => execSync(process.env.TR_HOST_COPY_CMD + (type ? ` --type ${type}` : ''), { input: text, timeout: 10000 });
   const pushText = 'copied on host ✓ ' + Date.now();
   hostCopy(pushText);
   const got = await waitFor(async () => (await dcMsgs()).find((m) => m.type === 'clipboard-text' && m.text === pushText), 5000);
@@ -239,6 +242,27 @@ if (process.env.TR_HOST_COPY_CMD) {
   check(gotBig, 'large host copy announced for fetch', '');
   const rb = await api(page, '/api/clipboard');
   check(rb.json?.text === big, 'viewer fetches large host clipboard', `${(rb.json?.text || '').length} chars`);
+
+  // A file copied on the host (text/uri-list) is offered for download.
+  const fdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-e2e-copied-'));
+  const fpath = path.join(fdir, 'copied café.bin');
+  const fbody = 'file copied on host ' + Date.now();
+  fs.writeFileSync(fpath, fbody);
+  hostCopy('file://' + encodeURI(fpath) + '\r\n', 'text/uri-list');
+  const offer = await waitFor(async () => (await dcMsgs()).find((m) => m.type === 'clipboard-file'), 5000);
+  check(offer && offer.name === 'copied café.bin' && offer.size === fbody.length && /^[0-9a-f]{32}$/.test(offer.token || ''),
+        'host file copy offered (clipboard-file)', JSON.stringify(offer || (await dcMsgs()).slice(-1)));
+  if (offer) {
+    const dl = await page.evaluate(async (tok) => {
+      const r = await fetch('/api/files/download?token=' + encodeURIComponent(tok));
+      return { status: r.status, cd: r.headers.get('content-disposition'), body: await r.text() };
+    }, offer.token);
+    check(dl.status === 200 && dl.body === fbody, 'offered file downloads with its content', `${dl.status} ${dl.body.length}B`);
+    check(/filename\*=UTF-8''copied%20caf%C3%A9\.bin/.test(dl.cd || ''), 'download names the file (RFC 5987)', dl.cd);
+    const bad = await page.evaluate(async () => (await fetch('/api/files/download?token=' + '0'.repeat(32))).status);
+    check(bad === 404, 'unknown download token is refused', String(bad));
+  }
+  fs.rmSync(fdir, { recursive: true, force: true });
 }
 
 // ---- 4. file upload ----

@@ -382,7 +382,9 @@ int tr_clipboard_x11_read(char *mime_out, size_t mime_cap, uint8_t **data_out, s
             Atom type = None;
             rc = convert(d, w, sel, XInternAtom(d, chosen, False), data_out, len_out, &type);
             if (rc == 0 && mime_out && mime_cap) {
-                snprintf(mime_out, mime_cap, "%s", is_text_mime(chosen) ? "text/plain;charset=utf-8" : chosen);
+                snprintf(mime_out, mime_cap, "%s",
+                         is_text_mime(chosen) && strcmp(chosen, "text/uri-list") != 0
+                             ? "text/plain;charset=utf-8" : chosen);
             }
         }
     }

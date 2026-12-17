@@ -6,6 +6,7 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -75,6 +76,31 @@ static void push(tr_host_t *host, tr_clipmsg_kind_t kind, const uint8_t *data, s
     free(msg);
 }
 
+/* A copied file: offer the first one (as the Windows host does). */
+static bool push_file(tr_host_t *host, const uint8_t *uris, size_t len) {
+    char path[4096], token[33];
+    struct stat st;
+    if (!tr_clipwatch_first_file(uris, len, path, sizeof(path))) return false;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+    if (!tr_clipwatch_register_download(path, token, sizeof(token))) return false;
+    const char *slash = strrchr(path, '/');
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_str(&jb, "type", "clipboard-file");
+    tr_jb_kv_str(&jb, "name", slash ? slash + 1 : path);
+    tr_jb_kv_uint(&jb, "size", (uint64_t)st.st_size);
+    tr_jb_kv_str(&jb, "token", token);
+    tr_jb_obj_end(&jb);
+    size_t n = 0;
+    char *msg = tr_jb_take(&jb, &n);
+    tr_jb_free(&jb);
+    if (!msg) return false;
+    broadcast(host, msg, n);
+    free(msg);
+    return true;
+}
+
 static bool wait_ms(int ms) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -106,7 +132,7 @@ static void *watch_main(void *arg) {
             /* No change signal: poll content at most once a second. */
             if (!wait_ms(500)) break;
         }
-        char mime[128] = "";
+        char mime[128] = "text/uri-list"; /* preferred when offered */
         uint8_t *data = NULL;
         size_t len = 0;
         if (tr_clipboard_read(mime, sizeof(mime), &data, &len) != 0) {
@@ -123,7 +149,8 @@ static void *watch_main(void *arg) {
             have_base = true;
         } else if (h != base_hash) {
             base_hash = h;
-            tr_clipmsg_kind_t k = tr_clipwatch_classify(mime, data, len);
+            bool sent = strcmp(mime, "text/uri-list") == 0 && push_file(host, data, len);
+            tr_clipmsg_kind_t k = sent ? TR_CLIPMSG_NONE : tr_clipwatch_classify(mime, data, len);
             if (k != TR_CLIPMSG_NONE) push(host, k, data, len);
         }
         free(data);

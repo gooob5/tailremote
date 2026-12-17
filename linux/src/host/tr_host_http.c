@@ -1,3 +1,4 @@
+#include "host/tr_clipwatch.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 
@@ -5,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void handle_files_download(tailhttp_conn_t *conn, const tailhttp_req_t *req);
 
 #define TR_AUTH_MAX_FAILS            5
 #define TR_AUTH_WINDOW_MS            60000ULL
@@ -572,7 +575,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/files/download") == 0) {
-        tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
+        handle_files_download(conn, req);
         return;
     }
 
@@ -593,6 +596,36 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     tailhttp_serve_static(conn, host->web_dir, req->path);
+}
+
+/* Host -> viewer copied-file download (token from a clipboard-file push). */
+static void handle_files_download(tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    char token[64] = "", path[4096], name[256];
+    if (!tailhttp_query_param(req, "token", token, sizeof(token)) ||
+        !tr_clipwatch_lookup_download(token, path, sizeof(path), name, sizeof(name))) {
+        tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
+        return;
+    }
+    /* RFC 6266: ASCII fallback plus RFC 5987 UTF-8 name. */
+    char ascii[256], enc[768];
+    size_t a = 0, e = 0;
+    for (const unsigned char *c = (const unsigned char *)name; *c; c++) {
+        if (a + 1 < sizeof(ascii))
+            ascii[a++] = (*c >= 32 && *c < 127 && *c != '"' && *c != '\\') ? (char)*c : '_';
+        bool plain = (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') ||
+                     (*c >= '0' && *c <= '9') || *c == '-' || *c == '_' || *c == '.' || *c == '~';
+        if (plain && e + 1 < sizeof(enc)) enc[e++] = (char)*c;
+        else if (!plain && e + 3 < sizeof(enc)) e += (size_t)snprintf(enc + e, 4, "%%%02X", *c);
+    }
+    ascii[a] = '\0';
+    enc[e] = '\0';
+    char hdr[1200];
+    snprintf(hdr, sizeof(hdr),
+             "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\n"
+             "Content-Disposition: attachment; filename=\"%s\"; filename*=UTF-8''%s\r\n",
+             ascii, enc);
+    if (tailhttp_send_file(conn, path, "application/octet-stream", hdr) != 0)
+        tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
 }
 
 static void host_on_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {

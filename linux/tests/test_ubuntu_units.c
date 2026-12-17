@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
@@ -166,6 +167,43 @@ static void test_clipwatch(void) {
     CHECK(tr_clipwatch_hash("text/plain", t, 3) != tr_clipwatch_hash("text/plain", t, 4));
     CHECK(tr_clipwatch_hash("text/plain", t, 3) != tr_clipwatch_hash("image/png", t, 3));
     CHECK(tr_clipwatch_hash("ab", NULL, 0) != tr_clipwatch_hash("a", (const uint8_t *)"b", 1));
+}
+
+static void test_uri_list(void) {
+    char p[256];
+#define FF(lit) tr_clipwatch_first_file((const uint8_t *)(lit), sizeof(lit) - 1, p, sizeof(p))
+    CHECK(FF("file:///home/u/a%20b.txt\r\n") && strcmp(p, "/home/u/a b.txt") == 0);
+    CHECK(FF("# comment\nfile:///x/y\nfile:///z") && strcmp(p, "/x/y") == 0);
+    CHECK(FF("file://localhost/etc/hosts") && strcmp(p, "/etc/hosts") == 0);
+    CHECK(FF("file:///caf%C3%A9") && strcmp(p, "/caf\xc3\xa9") == 0);
+    CHECK(!FF("file://otherhost/x"));                   /* remote host */
+    CHECK(!FF("https://example.com/x"));
+    CHECK(!FF("file:///a%00b"));                        /* embedded NUL */
+    CHECK(!FF("file:///a%2"));                          /* truncated escape */
+    CHECK(!FF("file:///a%zzb"));
+    CHECK(!FF(""));
+    CHECK(FF("smb://h/x\nfile:///ok") && strcmp(p, "/ok") == 0);
+    char small[4];
+    CHECK(!tr_clipwatch_first_file((const uint8_t *)"file:///long", 12, small, sizeof(small)));
+#undef FF
+    CHECK(!tr_clipwatch_lookup_download("deadbeefdeadbeefdeadbeefdeadbeef", p, sizeof(p), p, sizeof(p)));
+    CHECK(!tr_clipwatch_lookup_download("short", p, sizeof(p), p, sizeof(p)));
+    /* register -> lookup; the oldest of 9 offers is evicted. */
+    char tmpl[] = "/tmp/tr-dl-XXXXXX";
+    int fd = mkstemp(tmpl);
+    CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+    close(fd);
+    char tok[9][33], name[64];
+    for (int i = 0; i < 9; i++) CHECK(tr_clipwatch_register_download(tmpl, tok[i], sizeof(tok[i])));
+    CHECK(strlen(tok[8]) == 32 && strcmp(tok[7], tok[8]) != 0);
+    CHECK(tr_clipwatch_lookup_download(tok[8], p, sizeof(p), name, sizeof(name)) &&
+          strcmp(p, tmpl) == 0 && strcmp(name, strrchr(tmpl, '/') + 1) == 0);
+    CHECK(tr_clipwatch_lookup_download(tok[1], p, sizeof(p), name, sizeof(name)));
+    CHECK(!tr_clipwatch_lookup_download(tok[0], p, sizeof(p), name, sizeof(name)));  /* evicted */
+    tok[8][0] ^= 1;
+    CHECK(!tr_clipwatch_lookup_download(tok[8], p, sizeof(p), name, sizeof(name)));  /* altered */
+    unlink(tmpl);
+    CHECK(!tr_clipwatch_lookup_download(tok[7], p, sizeof(p), name, sizeof(name)));  /* file gone */
 }
 
 static void test_portal_helpers(void) {
@@ -375,6 +413,7 @@ int main(void) {
     test_portal_helpers();
     test_user_dirs();
     test_clipwatch();
+    test_uri_list();
     test_keysym();
     test_utf8();
     test_pick_mime();

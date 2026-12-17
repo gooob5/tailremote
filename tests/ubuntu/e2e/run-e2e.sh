@@ -93,9 +93,9 @@ chmod +x "$WORK/restart.sh"
   echo '#!/usr/bin/env bash'
   printf 'source %q\n' "$WORK/session-env.sh"
   if [[ "${TR_SESSION:-gnome}" == kde ]]; then
-    echo 'exec wl-copy >/dev/null 2>&1'
+    echo 'exec wl-copy "$@" >/dev/null 2>&1'
   else
-    printf 'exec %q copy\n' "$BIN"
+    printf 'exec %q copy "$@"\n' "$BIN"
   fi
 } >"$WORK/hostcopy.sh"
 chmod +x "$WORK/hostcopy.sh"

@@ -1,6 +1,14 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "host/tr_clipwatch.h"
 
+
+#include <pthread.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/random.h>
+#include <sys/stat.h>
 
 static bool valid_utf8(const uint8_t *s, size_t n) {
     size_t i = 0;
@@ -45,3 +53,98 @@ uint64_t tr_clipwatch_hash(const char *mime, const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; i++) { h ^= data[i]; h *= 1099511628211ULL; }
     return h;
 }
+
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool tr_clipwatch_first_file(const uint8_t *data, size_t len, char *out, size_t cap) {
+    if (!data || !out || cap < 2) return false;
+    size_t i = 0;
+    while (i < len) {
+        size_t e = i;
+        while (e < len && data[e] != '\n' && data[e] != '\r') e++;
+        const char *line = (const char *)data + i;
+        size_t n = e - i;
+        i = e;
+        while (i < len && (data[i] == '\n' || data[i] == '\r')) i++;
+        if (n == 0 || line[0] == '#') continue;
+        const char *rest = NULL;
+        if (n > 7 && strncmp(line, "file://", 7) == 0) {
+            if (line[7] == '/') rest = line + 7;
+            else if (n > 16 && strncmp(line + 7, "localhost/", 10) == 0) rest = line + 16;
+        }
+        if (!rest) continue;
+        size_t rn = n - (size_t)(rest - line), o = 0;
+        bool ok = true;
+        for (size_t k = 0; k < rn && ok; k++) {
+            int c = (unsigned char)rest[k];
+            if (c == '%') {
+                int h = k + 2 < rn ? hexval(rest[k + 1]) : -1;
+                int l = k + 2 < rn ? hexval(rest[k + 2]) : -1;
+                if (h < 0 || l < 0) { ok = false; break; }
+                c = h * 16 + l;
+                k += 2;
+            }
+            if (c == 0 || o + 1 >= cap) { ok = false; break; }
+            out[o++] = (char)c;
+        }
+        if (!ok || o == 0 || out[0] != '/') continue;
+        out[o] = '\0';
+        return true;
+    }
+    out[0] = '\0';
+    return false;
+}
+
+#define TR_DL_SLOTS 8
+typedef struct {
+    char token[33];
+    char path[4096];
+    char name[256];
+} dl_entry_t;
+static pthread_mutex_t g_dl_mu = PTHREAD_MUTEX_INITIALIZER;
+static dl_entry_t g_dl[TR_DL_SLOTS];
+static unsigned g_dl_next;
+
+static bool ct_eq(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    unsigned char d = (unsigned char)(la != lb);
+    for (size_t i = 0; i < la && i < lb; i++) d |= (unsigned char)(a[i] ^ b[i]);
+    return d == 0;
+}
+
+bool tr_clipwatch_register_download(const char *path, char *token_out, size_t cap) {
+    uint8_t rnd[16];
+    if (getrandom(rnd, sizeof(rnd), 0) != (ssize_t)sizeof(rnd) || cap < 33) return false;
+    for (int i = 0; i < 16; i++) snprintf(token_out + i * 2, 3, "%02x", rnd[i]);
+    const char *slash = strrchr(path, '/');
+    pthread_mutex_lock(&g_dl_mu);
+    dl_entry_t *e = &g_dl[g_dl_next++ % TR_DL_SLOTS];
+    snprintf(e->token, sizeof(e->token), "%s", token_out);
+    snprintf(e->path, sizeof(e->path), "%s", path);
+    snprintf(e->name, sizeof(e->name), "%s", slash ? slash + 1 : path);
+    pthread_mutex_unlock(&g_dl_mu);
+    return true;
+}
+
+bool tr_clipwatch_lookup_download(const char *token, char *path, size_t path_cap,
+                                  char *name, size_t name_cap) {
+    if (!token || strlen(token) != 32) return false;
+    bool found = false;
+    pthread_mutex_lock(&g_dl_mu);
+    for (int i = 0; i < TR_DL_SLOTS; i++) {
+        if (g_dl[i].token[0] && ct_eq(g_dl[i].token, token)) {
+            snprintf(path, path_cap, "%s", g_dl[i].path);
+            snprintf(name, name_cap, "%s", g_dl[i].name);
+            found = true;
+        }
+    }
+    pthread_mutex_unlock(&g_dl_mu);
+    struct stat st;
+    return found && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
