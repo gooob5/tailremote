@@ -4,6 +4,8 @@
 
 #include "x11/tr_x11.h"
 
+#ifdef TAILREMOTE_HAS_X11 /* only the X11 backend calls these */
+
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -112,3 +114,5 @@ bool tr_x11_find_monitor(void *dpy, const char *id, tr_x11_monitor_t *out) {
     *out = mons[0];
     return true;
 }
+
+#endif /* TAILREMOTE_HAS_X11 */
