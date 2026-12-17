@@ -1,0 +1,228 @@
+/*
+ * Unit tests for the pure helpers of the Ubuntu desktop backends:
+ * backend selection, keysym/UTF-8 text input, clipboard MIME choice, Mutter
+ * button codes, BGRx->I420 conversion, systemd is-enabled parsing.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "tr_desktop.h"
+#include "encoder/tr_sw_convert.h"
+#include "gnome/tr_clipboard_gnome.h"
+#include "gnome/tr_mutter.h"
+#include "input/tr_input_gnome.h"
+#include "tr_autostart.h"
+
+static int g_checks, g_fail;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
+
+static void test_desktop_decide(void) {
+    tr_desktop_env_t e;
+    memset(&e, 0, sizeof(e));
+    CHECK(tr_desktop_decide(NULL) == TR_DESKTOP_HYPRLAND);
+    /* Nothing known: original host behaviour. */
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+
+    /* Hyprland signature wins over Mutter (nested / mixed environments). */
+    e.gnome_built = true; e.mutter_available = true; e.hyprland_signature = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    e.hyprland_signature = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_GNOME);
+
+    /* GNOME on Xorg still uses Mutter. */
+    e.session_type = "x11"; e.x11_display = true; e.x11_built = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_GNOME);
+    /* No Mutter (KDE X11 / Xfce): X11 backend when built. */
+    e.mutter_available = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_X11);
+    e.x11_built = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    /* DISPLAY only (no WAYLAND_DISPLAY, no session type) counts as X11. */
+    e.session_type = ""; e.x11_built = true; e.wayland_display = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_X11);
+    e.wayland_display = true; /* XWayland DISPLAY in a Wayland session is not an X11 session */
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+
+    /* Mutter present but GNOME backend not compiled in. */
+    memset(&e, 0, sizeof(e));
+    e.mutter_available = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+
+    /* Overrides, case-insensitive; ignored when the backend is not built. */
+    memset(&e, 0, sizeof(e));
+    e.gnome_built = true; e.mutter_available = true;
+    e.override = "HyPrLaNd";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    e.override = "wlroots";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    e.override = "x11";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_GNOME); /* x11 not built: auto */
+    e.hyprland_signature = true; e.override = "GNOME";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_GNOME);
+    e.override = "bogus";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+
+    CHECK(strcmp(tr_desktop_name(TR_DESKTOP_GNOME), "gnome") == 0);
+    CHECK(strcmp(tr_desktop_name(TR_DESKTOP_HYPRLAND), "hyprland") == 0);
+    CHECK(strcmp(tr_desktop_name(TR_DESKTOP_X11), "x11") == 0);
+}
+
+static void test_keysym(void) {
+    CHECK(tr_keysym_from_codepoint('a') == 'a');
+    CHECK(tr_keysym_from_codepoint(' ') == 0x20);
+    CHECK(tr_keysym_from_codepoint(0xE9) == 0xE9);          /* é: Latin-1 identity */
+    CHECK(tr_keysym_from_codepoint(0x20AC) == 0x010020AC);  /* € */
+    CHECK(tr_keysym_from_codepoint(0x1F600) == 0x0101F600); /* emoji */
+    CHECK(tr_keysym_from_codepoint('\n') == 0xff0d);        /* Return */
+    CHECK(tr_keysym_from_codepoint('\r') == 0xff0d);
+    CHECK(tr_keysym_from_codepoint('\t') == 0xff09);
+    CHECK(tr_keysym_from_codepoint(0x08) == 0xff08);
+    CHECK(tr_keysym_from_codepoint(0x1b) == 0xff1b);
+    CHECK(tr_keysym_from_codepoint(0x7f) == 0xffff);
+    CHECK(tr_keysym_from_codepoint(0x01) == 0);             /* other C0 controls: nothing */
+    CHECK(tr_keysym_from_codepoint(0x110000) == 0);         /* beyond Unicode */
+    CHECK(tr_keysym_from_codepoint(0xD800) == 0);           /* surrogate */
+}
+
+static void test_utf8(void) {
+    uint32_t cp = 0;
+    CHECK(tr_utf8_next("A", 1, &cp) == 1 && cp == 'A');
+    CHECK(tr_utf8_next("\xc3\xa9", 2, &cp) == 2 && cp == 0xE9);
+    CHECK(tr_utf8_next("\xe2\x82\xac", 3, &cp) == 3 && cp == 0x20AC);
+    CHECK(tr_utf8_next("\xf0\x9f\x98\x80", 4, &cp) == 4 && cp == 0x1F600);
+    /* Truncated / bad continuation: consume 1 byte, cp 0 (resync on next byte). */
+    CHECK(tr_utf8_next("\xe2\x82", 2, &cp) == 1 && cp == 0);
+    CHECK(tr_utf8_next("\xe2\x41\x41", 3, &cp) == 1 && cp == 0);
+    /* Well-formed shape but invalid value (overlong, surrogate, > U+10FFFF):
+     * whole sequence consumed, cp 0, so it is dropped rather than typed. */
+    CHECK(tr_utf8_next("\xc0\xaf", 2, &cp) == 2 && cp == 0);
+    CHECK(tr_utf8_next("\xe0\x80\xaf", 3, &cp) == 3 && cp == 0);
+    CHECK(tr_utf8_next("\xed\xa0\x80", 3, &cp) == 3 && cp == 0);
+    CHECK(tr_utf8_next("\xf4\x90\x80\x80", 4, &cp) == 4 && cp == 0);
+    CHECK(tr_utf8_next("\x80", 1, &cp) == 1 && cp == 0);
+    CHECK(tr_utf8_next("", 0, &cp) == 0);
+    /* Whole-string walk */
+    const char *s = "h\xc3\xa9\xe2\x82\xac!";
+    size_t off = 0, n = strlen(s), count = 0;
+    uint32_t seq[8];
+    while (off < n) {
+        size_t k = tr_utf8_next(s + off, n - off, &cp);
+        CHECK(k > 0);
+        if (k == 0) break;
+        seq[count++] = cp;
+        off += k;
+    }
+    CHECK(count == 4 && seq[0] == 'h' && seq[1] == 0xE9 && seq[2] == 0x20AC && seq[3] == '!');
+}
+
+static void test_pick_mime(void) {
+    CHECK(tr_clipboard_pick_mime(NULL, NULL) == NULL);
+    CHECK(tr_clipboard_pick_mime("", NULL) == NULL);
+    const char *offer = "text/html\nimage/png\ntext/plain\nUTF8_STRING";
+    CHECK(strcmp(tr_clipboard_pick_mime(offer, NULL), "text/plain") == 0);
+    CHECK(strcmp(tr_clipboard_pick_mime(offer, "image/png"), "image/png") == 0);
+    CHECK(strcmp(tr_clipboard_pick_mime(offer, "application/x-missing"), "text/plain") == 0);
+    CHECK(strcmp(tr_clipboard_pick_mime("UTF8_STRING\ntext/plain;charset=utf-8", NULL),
+                 "text/plain;charset=utf-8") == 0);
+    CHECK(strcmp(tr_clipboard_pick_mime("STRING\nTEXT", NULL), "STRING") == 0);
+    CHECK(strcmp(tr_clipboard_pick_mime("image/png", NULL), "image/png") == 0);
+    CHECK(tr_clipboard_pick_mime("application/octet-stream", NULL) == NULL);
+    /* Whole-entry match only: "text/plain" must not match "text/plainx". */
+    CHECK(tr_clipboard_pick_mime("text/plainx\ntext/plai", NULL) == NULL);
+}
+
+static void test_button_codes(void) {
+    CHECK(tr_mutter_button_code(0) == 0x110); /* BTN_LEFT */
+    CHECK(tr_mutter_button_code(1) == 0x112); /* BTN_MIDDLE (DOM button 1) */
+    CHECK(tr_mutter_button_code(2) == 0x111); /* BTN_RIGHT */
+    CHECK(tr_mutter_button_code(3) == 0x113); /* BTN_SIDE (back) */
+    CHECK(tr_mutter_button_code(4) == 0x114); /* BTN_EXTRA (forward) */
+    CHECK(tr_mutter_button_code(5) == -1);
+    CHECK(tr_mutter_button_code(UINT32_MAX) == -1);
+}
+
+static void bt601(uint8_t r, uint8_t g, uint8_t b, int *y, int *u, int *v) {
+    *y = (int)lround(16 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0);
+    *u = (int)lround(128 + (-37.797 * r - 74.203 * g + 112.0 * b) / 255.0);
+    *v = (int)lround(128 + (112.0 * r - 93.786 * g - 18.214 * b) / 255.0);
+}
+
+static void test_sw_convert(void) {
+    /* Solid colours at 1:1: compare against the BT.601 limited-range formula. */
+    const uint8_t cols[][3] = { {0,0,0}, {255,255,255}, {255,0,0}, {0,255,0}, {0,0,255}, {128,64,200} };
+    for (size_t ci = 0; ci < sizeof(cols) / sizeof(cols[0]); ci++) {
+        uint32_t w = 8, h = 4, stride = w * 4 + 16; /* padded stride */
+        uint8_t *src = malloc((size_t)stride * h);
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint8_t *p = src + (size_t)y * stride + x * 4;
+                p[0] = cols[ci][2]; p[1] = cols[ci][1]; p[2] = cols[ci][0]; p[3] = 0xAA;
+            }
+        uint8_t Y[32], U[8], V[8];
+        CHECK(tr_sw_bgrx_to_i420(src, w, h, stride, 0, Y, w, U, w / 2, V, w / 2, w, h) == 0);
+        int ey, eu, ev;
+        bt601(cols[ci][0], cols[ci][1], cols[ci][2], &ey, &eu, &ev);
+        int maxd = 0;
+        for (int i = 0; i < 32; i++) { int d = abs(Y[i] - ey); if (d > maxd) maxd = d; }
+        for (int i = 0; i < 8; i++) {
+            int d = abs(U[i] - eu); if (d > maxd) maxd = d;
+            d = abs(V[i] - ev); if (d > maxd) maxd = d;
+        }
+        if (maxd > 1) fprintf(stderr, "colour %zu: max deviation %d\n", ci, maxd);
+        CHECK(maxd <= 1);
+        free(src);
+    }
+
+    /* Vertical gradient: y_invert flips rows; 2x downscale picks source rows. */
+    uint32_t w = 4, h = 8;
+    uint8_t src[4 * 4 * 8];
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t g = (uint8_t)(y * 32);
+            uint8_t *p = src + (y * w + x) * 4;
+            p[0] = p[1] = p[2] = g; p[3] = 0;
+        }
+    uint8_t Y[32], U[8], V[8], Yi[32];
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, w * 4, 0, Y, w, U, 2, V, 2, w, h) == 0);
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, w * 4, 1, Yi, w, U, 2, V, 2, w, h) == 0);
+    CHECK(Y[0] < Y[(h - 1) * w]);
+    CHECK(Yi[0] == Y[(h - 1) * w] && Yi[(h - 1) * w] == Y[0]);
+    uint8_t Ys[8], Us[2], Vs[2];
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, w * 4, 0, Ys, 2, Us, 1, Vs, 1, 2, 4) == 0);
+    CHECK(Ys[0] <= Ys[2] && Ys[2] <= Ys[4] && Ys[4] <= Ys[6]);
+
+    /* Invalid arguments */
+    CHECK(tr_sw_bgrx_to_i420(NULL, w, h, w * 4, 0, Y, w, U, 2, V, 2, w, h) == -1);
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, w * 4, 0, Y, w, U, 2, V, 2, 3, 4) == -1); /* odd */
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, w * 4, 0, Y, w, U, 2, V, 2, 0, 0) == -1);
+    CHECK(tr_sw_bgrx_to_i420(src, w, h, 2, 0, Y, w, U, 2, V, 2, w, h) == -1);     /* stride < w*4 */
+}
+
+static void test_autostart_parse(void) {
+    CHECK(tr_autostart_parse_is_enabled("enabled\n"));
+    CHECK(tr_autostart_parse_is_enabled("enabled-runtime\n"));
+    CHECK(!tr_autostart_parse_is_enabled("disabled\n"));
+    CHECK(!tr_autostart_parse_is_enabled("static\n"));
+    CHECK(!tr_autostart_parse_is_enabled("masked\n"));
+    CHECK(!tr_autostart_parse_is_enabled(""));
+    CHECK(!tr_autostart_parse_is_enabled(NULL));
+}
+
+int main(void) {
+    test_desktop_decide();
+    test_keysym();
+    test_utf8();
+    test_pick_mime();
+    test_button_codes();
+    test_sw_convert();
+    test_autostart_parse();
+    if (g_fail) {
+        fprintf(stderr, "[test_ubuntu_units] FAIL (%d of %d checks)\n", g_fail, g_checks);
+        return 1;
+    }
+    printf("[test_ubuntu_units] PASS (%d checks)\n", g_checks);
+    return 0;
+}

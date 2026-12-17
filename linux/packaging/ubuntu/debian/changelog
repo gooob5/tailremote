@@ -1,0 +1,6 @@
+tailremote (2.2.0+ubuntu24.04) noble; urgency=medium
+
+  * Ubuntu port: GNOME (Mutter) capture/input/clipboard/virtual displays,
+    OpenH264 software fallback, systemd user service, Debian packaging.
+
+ -- TailRemote Ubuntu packaging <packaging@tailremote.invalid>  Thu, 17 Dec 2026 12:00:00 +0000

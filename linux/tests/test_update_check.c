@@ -354,7 +354,55 @@ static void test_panel_footer_update_layout(void) {
     CHECK(tr_panel_hit_test(&l_idle, &idle_st, 0.0, hx, hy).kind == TR_HIT_FOOTER_VERSION);
 }
 
+static void test_deb_format(void) {
+    tr_update_info_t info;
+    char cmd[768];
+    const char *key = tr_update_platform_key(TR_PKG_DEB);
+    CHECK(strcmp(key, "linux-deb-amd64") == 0 || strcmp(key, "linux-deb-arm64") == 0);
+    CHECK(strcmp(tr_update_platform_key(TR_PKG_ARCH), "linux-arch-x86_64") == 0);
+
+    char json[1024];
+    snprintf(json, sizeof(json),
+             "{\"version\":\"2.1.0\",\"platforms\":{"
+             "\"linux-arch-x86_64\":{\"version\":\"2.9.0\",\"url\":\"https://github.com/LewisOrton/tailremote/releases/download/v2.9.0/a.pkg.tar.zst\"},"
+             "\"%s\":{\"version\":\"2.3.0\",\"urls\":[\"https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_x.deb\"]}}}",
+             key);
+    /* DEB picks its own platform entry, not the Arch one. */
+    CHECK(tr_update_parse_manifest_for(TR_PKG_DEB, json, strlen(json), "2.2.0", &info));
+    CHECK(info.available);
+    CHECK(strcmp(info.latest, "2.3.0") == 0);
+    CHECK(strstr(info.pkg_url, ".deb") != NULL);
+    CHECK(tr_update_parse_manifest_for(TR_PKG_ARCH, json, strlen(json), "2.2.0", &info));
+    CHECK(strcmp(info.latest, "2.9.0") == 0);
+
+    /* No deb entry: top-level version is still reported, but no package URL. */
+    const char *arch_only = "{\"version\":\"2.4.0\",\"platforms\":{\"linux-arch-x86_64\":{\"version\":\"2.4.0\"}}}";
+    CHECK(tr_update_parse_manifest_for(TR_PKG_DEB, arch_only, strlen(arch_only), "2.2.0", &info));
+    CHECK(info.available && info.pkg_url[0] == '\0');
+
+    /* Command: only trusted .deb URLs; never a guessed asset name. */
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0", NULL, cmd, sizeof(cmd)));
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0", "https://evil.example/tailremote.deb", cmd, sizeof(cmd)));
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
+        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/x.pkg.tar.zst", cmd, sizeof(cmd)));
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
+        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/x';rm -rf ~;'.deb", cmd, sizeof(cmd)));
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "not-semver",
+        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/t.deb", cmd, sizeof(cmd)));
+    CHECK(tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
+        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb", cmd, sizeof(cmd)));
+    CHECK(strstr(cmd, "sudo apt-get install -y \"$d/tailremote.deb\"") != NULL);
+    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb'") != NULL);
+    CHECK(strstr(cmd, "pacman") == NULL);
+    CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+    /* Too-small buffer fails cleanly. */
+    char small[32];
+    CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
+        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb", small, sizeof(small)));
+}
+
 int main(void) {
+    test_deb_format();
     test_semver_comparisons();
     test_manifest_parsing();
     test_command_formatting();

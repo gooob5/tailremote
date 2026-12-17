@@ -1,0 +1,42 @@
+Source: tailremote
+Section: net
+Priority: optional
+Maintainer: TailRemote Ubuntu packaging <packaging@tailremote.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.20),
+               ninja-build,
+               pkgconf | pkg-config,
+               libwayland-dev,
+               wayland-protocols,
+               libpipewire-0.3-dev,
+               libssl-dev (>= 3.0),
+               libsystemd-dev,
+               libopenh264-dev,
+               python3,
+               binutils
+Standards-Version: 4.6.2
+Homepage: https://github.com/LewisOrton/tailremote
+Rules-Requires-Root: no
+
+Package: tailremote
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: libopenh264-7 | libopenh264-8 | libopenh264,
+            libva2, libva-drm2, libgbm1, libxkbcommon0,
+            libcairo2, libpango-1.0-0, libpangocairo-1.0-0,
+            libcurl4t64 | libcurl4,
+            libnotify-bin,
+            pipewire
+Suggests: tailscale,
+          intel-media-va-driver-non-free | intel-media-va-driver | mesa-va-drivers,
+          wl-clipboard
+Description: low-latency remote desktop host for the browser (TailRemote)
+ TailRemote streams your desktop to any modern browser over WebRTC with
+ hardware H.264/HEVC encoding (VA-API on Intel/AMD, NVENC on NVIDIA) and a
+ software H.264 fallback (OpenH264). Viewers connect over Tailscale (HTTPS)
+ or Direct Network mode on a LAN/VPN with a token.
+ .
+ On Ubuntu GNOME (Wayland and Xorg) the host uses Mutter's remote-desktop
+ and screen-cast D-Bus services for capture, input, clipboard and virtual
+ displays, with PipeWire for video and audio. A systemd user service starts
+ it with the graphical session.

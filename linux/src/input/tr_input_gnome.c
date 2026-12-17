@@ -12,43 +12,7 @@
 
 #include "tr_input.h"
 
-uint32_t tr_keysym_from_codepoint(uint32_t cp) {
-    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
-    switch (cp) {
-    case '\n': case '\r': return 0xff0d; /* Return */
-    case '\t': return 0xff09;            /* Tab */
-    case '\b': return 0xff08;            /* BackSpace */
-    case 0x1b: return 0xff1b;            /* Escape */
-    case 0x7f: return 0xffff;            /* Delete */
-    default: break;
-    }
-    if (cp < 0x20) return 0;
-    /* Latin-1 keysyms equal their code point. */
-    if ((cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff)) return cp;
-    /* Everything else uses the Unicode keysym range. */
-    return 0x01000000u | cp;
-}
 
-size_t tr_utf8_next(const char *s, size_t len, uint32_t *cp_out) {
-    if (!s || len == 0) return 0;
-    const unsigned char *u = (const unsigned char *)s;
-    uint32_t cp;
-    size_t n;
-    if (u[0] < 0x80) { cp = u[0]; n = 1; }
-    else if ((u[0] & 0xE0) == 0xC0) { cp = u[0] & 0x1F; n = 2; }
-    else if ((u[0] & 0xF0) == 0xE0) { cp = u[0] & 0x0F; n = 3; }
-    else if ((u[0] & 0xF8) == 0xF0) { cp = u[0] & 0x07; n = 4; }
-    else { if (cp_out) *cp_out = 0; return 1; }
-    if (n > len) { if (cp_out) *cp_out = 0; return 1; }
-    for (size_t i = 1; i < n; i++) {
-        if ((u[i] & 0xC0) != 0x80) { if (cp_out) *cp_out = 0; return 1; }
-        cp = (cp << 6) | (u[i] & 0x3F);
-    }
-    /* Reject overlong encodings. */
-    if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000)) cp = 0;
-    if (cp_out) *cp_out = cp;
-    return n;
-}
 
 #ifndef TAILREMOTE_HAS_GNOME
 

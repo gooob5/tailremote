@@ -36,29 +36,7 @@ static tr_mutter_session_t *clip_session(void) {
     return s;
 }
 
-static bool list_has(const char *list, const char *want) {
-    size_t n = strlen(want);
-    const char *p = list;
-    while (p && *p) {
-        const char *e = strchr(p, '\n');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
-        if (len == n && strncmp(p, want, n) == 0) return true;
-        p = e ? e + 1 : NULL;
-    }
-    return false;
-}
 
-const char *tr_clipboard_pick_mime(const char *offered, const char *hint) {
-    if (!offered) return NULL;
-    if (hint && hint[0] && list_has(offered, hint)) return hint;
-    static const char *order[] = {
-        "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT", "image/png", NULL,
-    };
-    for (int i = 0; order[i]; i++) {
-        if (list_has(offered, order[i])) return order[i];
-    }
-    return NULL;
-}
 
 int tr_clipboard_gnome_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out) {
     tr_mutter_session_t *s = clip_session();

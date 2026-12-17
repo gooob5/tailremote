@@ -23,22 +23,7 @@
 #endif
 
 /* linux/input-event-codes.h values; kept local to avoid a kernel-header dependency. */
-#define TR_BTN_LEFT    0x110
-#define TR_BTN_RIGHT   0x111
-#define TR_BTN_MIDDLE  0x112
-#define TR_BTN_SIDE    0x113
-#define TR_BTN_EXTRA   0x114
 
-int32_t tr_mutter_button_code(uint32_t button_index) {
-    switch (button_index) {
-    case 0: return TR_BTN_LEFT;
-    case 1: return TR_BTN_MIDDLE;
-    case 2: return TR_BTN_RIGHT;
-    case 3: return TR_BTN_SIDE;
-    case 4: return TR_BTN_EXTRA;
-    default: return -1;
-    }
-}
 
 #ifndef TAILREMOTE_HAS_GNOME
 

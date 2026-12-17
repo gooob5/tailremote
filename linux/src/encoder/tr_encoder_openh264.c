@@ -83,6 +83,7 @@ typedef struct {
     uint8_t *out;
     size_t out_cap;
     uint64_t frame_no;
+    bool idr_pending; /* requested keyframe not yet emitted (frame was skipped) */
 } oh_ctx_t;
 
 static double now_ms(void) {
@@ -125,7 +126,10 @@ void *tr_openh264_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void 
     p.iPicWidth = (int)w;
     p.iPicHeight = (int)h;
     p.iTargetBitrate = (int)c->bitrate;
-    p.iMaxBitrate = (int)c->bitrate;
+    /* No hard ceiling: TailRTC's BWE drives the target through
+     * set_bitrate(), and OpenH264 rejects target changes that cross a
+     * configured max (in either order of updates). */
+    p.iMaxBitrate = UNSPECIFIED_BIT_RATE;
     p.iRCMode = RC_BITRATE_MODE;
     p.fMaxFrameRate = (float)c->fps;
     p.iTemporalLayerNum = 1;
@@ -146,7 +150,7 @@ void *tr_openh264_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void 
     p.sSpatialLayers[0].iVideoHeight = (int)h;
     p.sSpatialLayers[0].fFrameRate = (float)c->fps;
     p.sSpatialLayers[0].iSpatialBitrate = (int)c->bitrate;
-    p.sSpatialLayers[0].iMaxSpatialBitrate = (int)c->bitrate;
+    p.sSpatialLayers[0].iMaxSpatialBitrate = UNSPECIFIED_BIT_RATE;
     p.sSpatialLayers[0].uiProfileIdc = PRO_BASELINE;
     p.sSpatialLayers[0].uiLevelIdc = LEVEL_UNKNOWN; /* let the encoder derive it */
     p.sSpatialLayers[0].sSliceArgument.uiSliceMode = threads > 1 ? SM_FIXEDSLCNUM_SLICE : SM_SINGLE_SLICE;
@@ -202,7 +206,10 @@ int tr_openh264_encode(void *ctx, const tr_frame_t *frame, bool force_idr) {
     if (map) munmap(map, map_len);
     if (rc != 0) return -1;
 
-    if (force_idr) (*c->enc)->ForceIntraFrame(c->enc, true);
+    /* A requested IDR must survive rate-control skips, or a viewer waiting
+     * for a keyframe (PLI after loss / new session) would stall. */
+    if (force_idr) c->idr_pending = true;
+    if (c->idr_pending) (*c->enc)->ForceIntraFrame(c->enc, true);
 
     SSourcePicture pic;
     memset(&pic, 0, sizeof(pic));
@@ -251,6 +258,7 @@ int tr_openh264_encode(void *ctx, const tr_frame_t *frame, bool force_idr) {
     pkt.size = off;
     pkt.pts_us = frame->pts_us;
     pkt.is_keyframe = info.eFrameType == videoFrameTypeIDR || info.eFrameType == videoFrameTypeI;
+    if (info.eFrameType == videoFrameTypeIDR) c->idr_pending = false;
     pkt.encode_ms = now_ms() - t0;
     c->on_pkt(&pkt, c->userdata);
     return 0;
@@ -259,15 +267,11 @@ int tr_openh264_encode(void *ctx, const tr_frame_t *frame, bool force_idr) {
 int tr_openh264_set_bitrate(void *ctx, uint32_t bitrate_bps) {
     oh_ctx_t *c = (oh_ctx_t *)ctx;
     if (!c || bitrate_bps == 0) return -1;
+    if (bitrate_bps == c->bitrate) return 0;
     SBitrateInfo bi;
     memset(&bi, 0, sizeof(bi));
     bi.iBitrate = (int)bitrate_bps;
-    /* Raise the ceilings (overall and layer 0) first: OpenH264 rejects a
-     * target above the current spatial-layer maximum. */
     bi.iLayer = SPATIAL_LAYER_ALL;
-    (*c->enc)->SetOption(c->enc, ENCODER_OPTION_MAX_BITRATE, &bi);
-    bi.iLayer = SPATIAL_LAYER_0;
-    (*c->enc)->SetOption(c->enc, ENCODER_OPTION_MAX_BITRATE, &bi);
     int rc = (*c->enc)->SetOption(c->enc, ENCODER_OPTION_BITRATE, &bi);
     if (rc == 0) c->bitrate = bitrate_bps;
     return rc == 0 ? 0 : -1;

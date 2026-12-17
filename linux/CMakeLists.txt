@@ -169,6 +169,8 @@ set(TR_LINUX_SOURCES
   src/input/tr_input_gnome.c
   src/tr_desktop.c
   src/tr_inhibit.c
+  src/gnome/tr_gnome_util.c
+  src/tr_autostart.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
@@ -381,10 +383,47 @@ if(BUILD_TESTING)
 endif()
 
 # ---- Ubuntu / GNOME backend tests ----
+if(BUILD_TESTING)
+  add_executable(test_ubuntu_units
+    tests/test_ubuntu_units.c
+    src/gnome/tr_gnome_util.c
+    src/encoder/tr_sw_convert.c
+  )
+  target_include_directories(test_ubuntu_units PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_ubuntu_units PRIVATE _GNU_SOURCE)
+  target_compile_options(test_ubuntu_units PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_ubuntu_units PRIVATE m)
+  add_test(NAME test_ubuntu_units COMMAND test_ubuntu_units)
+  set_tests_properties(test_ubuntu_units PROPERTIES LABELS "ubuntu;unit")
+
+  if(TR_HAS_OPENH264)
+    add_executable(test_openh264_roundtrip
+      tests/test_openh264_roundtrip.c
+      src/encoder/tr_encoder_openh264.c
+      src/encoder/tr_sw_convert.c
+    )
+    target_include_directories(test_openh264_roundtrip PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${OPENH264_INCLUDE_DIR}"
+    )
+    target_compile_definitions(test_openh264_roundtrip PRIVATE _GNU_SOURCE
+      TAILREMOTE_HAS_OPENH264=1 TAILREMOTE_OPENH264_SONAME="${TR_OPENH264_SONAME}")
+    target_compile_options(test_openh264_roundtrip PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(test_openh264_roundtrip PRIVATE ${CMAKE_DL_LIBS} pthread m)
+    add_test(NAME test_openh264_roundtrip COMMAND test_openh264_roundtrip)
+    set_tests_properties(test_openh264_roundtrip PROPERTIES LABELS "ubuntu;unit" SKIP_RETURN_CODE 77
+      FAIL_REGULAR_EXPRESSION "\\[OpenH264\\][^\n]*Error")
+  endif()
+endif()
 if(BUILD_TESTING AND TR_HAS_GNOME)
   add_executable(test_gnome_live
     tests/test_gnome_live.c
     src/gnome/tr_mutter.c
+    src/gnome/tr_gnome_util.c
     src/capture/tr_pw_video.c
   )
   target_include_directories(test_gnome_live PRIVATE
@@ -398,4 +437,15 @@ if(BUILD_TESTING AND TR_HAS_GNOME)
   # Skips (77) outside GNOME; run under tests/ubuntu/run-in-gnome-headless.sh for coverage.
   add_test(NAME test_gnome_live COMMAND test_gnome_live)
   set_tests_properties(test_gnome_live PROPERTIES SKIP_RETURN_CODE 77 LABELS "ubuntu;live")
+endif()
+
+# ---- Install rules (used by the Ubuntu .deb; the Arch PKGBUILD installs by hand) ----
+set(TAILREMOTE_PACKAGE_FORMAT "arch" CACHE STRING "Package format for in-app update commands: arch or deb")
+if(TAILREMOTE_PACKAGE_FORMAT STREQUAL "deb")
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_PACKAGE_DEB=1)
+endif()
+option(TAILREMOTE_INSTALL "Install the tailremote binary via cmake --install" OFF)
+if(TAILREMOTE_INSTALL)
+  include(GNUInstallDirs)
+  install(TARGETS tailremote RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()

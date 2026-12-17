@@ -1,3 +1,4 @@
+#include "tr_autostart.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
@@ -73,7 +74,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
     tr_jb_kv_uint(&jb, "connections", active_count);
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
-    tr_jb_kv_bool(&jb, "launchAtLogin", false);
+    tr_jb_kv_bool(&jb, "launchAtLogin", tr_autostart_uses_systemd() && tr_autostart_systemd_enabled());
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
     tr_jb_kv_bool(&jb, "displayModes", true);
     tr_jb_kv_bool(&jb, "virtualDisplays", true);

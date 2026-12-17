@@ -1,0 +1,47 @@
+#!/usr/bin/make -f
+# Build the Linux host from linux/ with CMake + Ninja.
+export DH_VERBOSE = 1
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/pkg-info.mk
+
+TR_VERSION := $(shell echo '$(DEB_VERSION_UPSTREAM)' | sed 's/[~+].*//')
+
+%:
+	dh $@ --sourcedirectory=linux --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DTAILREMOTE_VERSION=$(TR_VERSION) \
+		-DTAILREMOTE_PACKAGE_FORMAT=deb \
+		-DTAILREMOTE_INSTALL=ON
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cd obj-$(DEB_HOST_GNU_TYPE) && ctest --output-on-failure -LE live
+endif
+
+override_dh_auto_install:
+	dh_auto_install
+	# Minified viewer assets, same pipeline as the Arch package.
+	install -d debian/tailremote/usr/share/tailremote/web
+	cp -a web/. debian/tailremote/usr/share/tailremote/web/
+	python3 scripts/minify-web.py --no-esbuild debian/tailremote/usr/share/tailremote/web
+	install -Dm644 linux/packaging/ubuntu/tailremote-host.service \
+		debian/tailremote/usr/lib/systemd/user/tailremote-host.service
+	install -Dm644 linux/packaging/tailremote.desktop \
+		debian/tailremote/usr/share/applications/tailremote.desktop
+	install -d debian/tailremote/usr/share/icons/hicolor/scalable/apps \
+		debian/tailremote/usr/share/icons/hicolor/180x180/apps
+	ln -sf /usr/share/tailremote/web/icon.svg \
+		debian/tailremote/usr/share/icons/hicolor/scalable/apps/tailremote.svg
+	ln -sf /usr/share/tailremote/web/icon-180.png \
+		debian/tailremote/usr/share/icons/hicolor/180x180/apps/tailremote.png
+	install -Dm644 docs/ubuntu/UBUNTU.md debian/tailremote/usr/share/doc/tailremote/UBUNTU.md
+
+# The user unit is enabled per user (systemctl --user), never system-wide.
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

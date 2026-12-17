@@ -205,9 +205,35 @@ static bool is_trusted_pkg_url(const char *url) {
            strncmp(url, "https://dl.tailremote.com/releases/", 35) == 0;
 }
 
+tr_pkg_format_t tr_update_pkg_format(void) {
+#if defined(TAILREMOTE_PACKAGE_DEB)
+    return TR_PKG_DEB;
+#else
+    return TR_PKG_ARCH;
+#endif
+}
+
+const char *tr_update_platform_key(tr_pkg_format_t fmt) {
+    if (fmt == TR_PKG_DEB) {
+#if defined(__aarch64__)
+        return "linux-deb-arm64";
+#else
+        return "linux-deb-amd64";
+#endif
+    }
+    /* Upstream only publishes x86_64 Arch packages; keep the original key. */
+    return "linux-arch-x86_64";
+}
+
 bool tr_update_parse_manifest(const char *json, size_t json_len,
                               const char *current_version,
                               tr_update_info_t *out) {
+    return tr_update_parse_manifest_for(tr_update_pkg_format(), json, json_len, current_version, out);
+}
+
+bool tr_update_parse_manifest_for(tr_pkg_format_t fmt, const char *json, size_t json_len,
+                                  const char *current_version,
+                                  tr_update_info_t *out) {
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     if (current_version && current_version[0]) {
@@ -223,7 +249,7 @@ bool tr_update_parse_manifest(const char *json, size_t json_len,
 
     const tr_jv_t *platforms = tr_jv_get(root, "platforms");
     const tr_jv_t *linux_plat = tr_jv_is_obj(platforms)
-                                    ? tr_jv_get(platforms, "linux-arch-x86_64")
+                                    ? tr_jv_get(platforms, tr_update_platform_key(fmt))
                                     : NULL;
 
     const char *raw_ver = NULL;
@@ -279,6 +305,11 @@ bool tr_update_parse_manifest(const char *json, size_t json_len,
 
 bool tr_update_format_command(const char *latest_version, const char *pkg_url,
                               char *out, size_t cap) {
+    return tr_update_format_command_for(tr_update_pkg_format(), latest_version, pkg_url, out, cap);
+}
+
+bool tr_update_format_command_for(tr_pkg_format_t fmt, const char *latest_version,
+                                  const char *pkg_url, char *out, size_t cap) {
     if (!out || cap == 0) return false;
     out[0] = '\0';
 
@@ -286,6 +317,20 @@ bool tr_update_format_command(const char *latest_version, const char *pkg_url,
     char norm_ver[64];
     if (!latest_version || !parse_semver_strict(latest_version, &parsed, norm_ver, sizeof(norm_ver))) {
         return false;
+    }
+
+    if (fmt == TR_PKG_DEB) {
+        /* No guessed asset names: only a trusted URL from the manifest. The
+         * URL passed tr_update_is_safe_url (no quotes/metacharacters). */
+        if (!pkg_url || !is_trusted_pkg_url(pkg_url)) return false;
+        size_t ul = strlen(pkg_url);
+        if (ul < 5 || strcmp(pkg_url + ul - 4, ".deb") != 0) return false;
+        int n = snprintf(out, cap,
+                         "d=$(mktemp -d) && curl -fL --proto '=https' -o \"$d/tailremote.deb\" '%s' && "
+                         "sudo apt-get install -y \"$d/tailremote.deb\" && rm -rf \"$d\" && "
+                         "systemctl --user restart tailremote-host.service",
+                         pkg_url);
+        return n > 0 && (size_t)n < cap;
     }
 
     char url_buf[320];
@@ -342,11 +387,11 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
 }
 
 bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) {
-    char cmd[512];
+    char cmd[768];
     if (!tr_update_format_command(latest_version, pkg_url, cmd, sizeof(cmd))) {
         return false;
     }
-    char script[640];
+    char script[900];
     int sn = snprintf(script, sizeof(script),
                       "%s || { echo ''; read -rp 'Press Enter to close...'; }",
                       cmd);

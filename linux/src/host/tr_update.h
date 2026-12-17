@@ -19,6 +19,16 @@ typedef struct {
     char pkg_url[320];
 } tr_update_info_t;
 
+/* Packaging the running binary was built for (TAILREMOTE_PACKAGE_FORMAT). */
+typedef enum {
+    TR_PKG_ARCH = 0, /* pacman .pkg.tar.zst (default, upstream) */
+    TR_PKG_DEB = 1,  /* Ubuntu/Debian .deb via apt */
+} tr_pkg_format_t;
+
+tr_pkg_format_t tr_update_pkg_format(void);
+/* Manifest platform key for a format on this CPU, e.g. "linux-arch-x86_64", "linux-deb-amd64". */
+const char *tr_update_platform_key(tr_pkg_format_t fmt);
+
 /* Strict semver comparison: returns true iff remote and local are valid semver and remote > local. */
 bool tr_update_semver_is_newer(const char *remote, const char *local);
 
@@ -48,6 +58,16 @@ bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url);
 /* Fetch and parse the update manifest (respecting TAILREMOTE_UPDATE_URL and optional stop_flag). */
 bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
                      tr_update_info_t *out);
+
+/* Format-explicit variants (the plain functions use tr_update_pkg_format()). */
+bool tr_update_parse_manifest_for(tr_pkg_format_t fmt, const char *json, size_t json_len,
+                                  const char *current_version, tr_update_info_t *out);
+/*
+ * DEB: requires a trusted pkg_url (no release asset naming is guessed);
+ * command downloads to a private temp dir, then `sudo apt install` the file.
+ */
+bool tr_update_format_command_for(tr_pkg_format_t fmt, const char *latest_version,
+                                  const char *pkg_url, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

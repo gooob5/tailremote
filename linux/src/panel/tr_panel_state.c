@@ -1,3 +1,4 @@
+#include "tr_autostart.h"
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
@@ -97,6 +98,9 @@ static bool autostart_desktop_path(char *out, size_t cap) {
 }
 
 static bool autostart_is_enabled(void) {
+    if (tr_autostart_uses_systemd()) {
+        return tr_autostart_systemd_enabled();
+    }
     char path[PATH_MAX];
     if (!autostart_desktop_path(path, sizeof(path))) return false;
     struct stat sb;
@@ -106,6 +110,11 @@ static bool autostart_is_enabled(void) {
 bool tr_panel_autostart_set_enabled(bool enable) {
     char path[PATH_MAX];
     if (!autostart_desktop_path(path, sizeof(path))) return false;
+    if (tr_autostart_uses_systemd()) {
+        /* systemd owns login start; drop any legacy XDG entry so only one host runs. */
+        (void)unlink(path);
+        return tr_autostart_systemd_set(enable);
+    }
     if (!enable) {
         return unlink(path) == 0 || errno == ENOENT;
     }
