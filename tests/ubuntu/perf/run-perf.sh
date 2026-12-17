@@ -11,6 +11,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="$(readlink -f "${1:?tailremote binary}")"
+export TR_APP_EXEC="$BIN"
 PWDIR="${2:-$HOME/pw}"
 if [[ -z "${CHROME:-}" ]]; then
   for c in /usr/bin/google-chrome /usr/bin/google-chrome-stable /snap/bin/chromium; do

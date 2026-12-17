@@ -48,7 +48,10 @@ export WAYLAND_DISPLAY=tr-kde-0 QT_QPA_PLATFORM=wayland
 unset DISPLAY
 if [[ -n "$APP_DESKTOP" ]]; then
   mkdir -p "$XDG_RUNTIME_DIR/data/applications"
-  cp "$APP_DESKTOP" "$XDG_RUNTIME_DIR/data/applications/"
+  # GLib ignores an entry whose Exec binary does not exist, so point it at
+  # the binary under test (TR_APP_EXEC) when the package is not installed.
+  exe="${TR_APP_EXEC:-$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$APP_DESKTOP" | head -1)}"
+  sed "s|^Exec=[^ ]*|Exec=$exe|" "$APP_DESKTOP" >"$XDG_RUNTIME_DIR/data/applications/$(basename "$APP_DESKTOP")"
   export XDG_DATA_DIRS="$XDG_RUNTIME_DIR/data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 fi
 # KWin grants restricted protocols (zkde_screencast, fake_input) by looking up
@@ -73,6 +76,8 @@ dbus-update-activation-environment XDG_SESSION_TYPE XDG_CURRENT_DESKTOP KDE_FULL
 pipewire >>"$LOG" 2>&1 & pids+=($!)
 sleep 0.5
 wireplumber >>"$LOG" 2>&1 & pids+=($!)
+# Ubuntu desktops run pipewire-pulse too (a sink to capture audio from).
+if command -v pipewire-pulse >/dev/null; then pipewire-pulse >>"$LOG" 2>&1 & pids+=($!); fi
 
 W="${SIZE%x*}"; H="${SIZE#*x}"
 if [[ "${TR_KDE_BACKEND:-virtual}" == drm ]]; then

@@ -66,6 +66,35 @@ async function videoState(page) {
   });
 }
 
+async function audioState(page) {
+  return page.evaluate(async () => {
+    const pc = window.__trTestPc;
+    const out = { packets: 0, energy: 0, codec: '' };
+    if (!pc) return out;
+    const stats = await pc.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+        out.packets = s.packetsReceived || 0;
+        out.energy = s.totalAudioEnergy || 0;
+        const c = s.codecId && stats.get(s.codecId);
+        if (c) out.codec = c.mimeType;
+      }
+    });
+    return out;
+  });
+}
+
+// 16-bit mono WAV, 440 Hz sine at half scale.
+function sineWav(seconds, rate = 48000) {
+  const n = seconds * rate, buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(16000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+  return buf;
+}
+
 async function api(page, p, method = 'GET', body) {
   return page.evaluate(async ({ p, method, body }) => {
     const r = await fetch(p, {
@@ -218,6 +247,25 @@ if (ORACLE) {
   check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'b' && (e.state & 4)), 'Ctrl+B delivered with Control');
   const downs = ev.filter((e) => e.ev === 'keydown').length, ups = ev.filter((e) => e.ev === 'keyup').length;
   check(downs === ups, 'no stuck keys (downs == ups)', `${downs}/${ups}`);
+}
+
+// ---- 2b. audio: a tone played on the host reaches the viewer ----
+if (process.env.TR_HOST_PLAY_CMD) {
+  const wav = path.join(os.tmpdir(), `tr-e2e-tone-${process.pid}.wav`);
+  fs.writeFileSync(wav, sineWav(4));
+  const before = await audioState(page);
+  await sleep(1500);
+  const quiet = await audioState(page);
+  let played = true;
+  try { execSync(`${process.env.TR_HOST_PLAY_CMD} ${JSON.stringify(wav)}`, { timeout: 15000 }); } catch { played = false; }
+  const after = await audioState(page);
+  fs.rmSync(wav, { force: true });
+  check(after.codec === 'audio/opus' && after.packets > before.packets, 'Opus audio track flowing',
+        `${after.codec} packets ${before.packets}->${after.packets}`);
+  const idleRate = (quiet.energy - before.energy) / 1.5;
+  const toneRate = (after.energy - quiet.energy) / 4;
+  check(played && toneRate > 0.001 && toneRate > 20 * idleRate, 'host tone audible in viewer (audio energy rises)',
+        `played=${played} energy/s idle ${idleRate.toExponential(2)} tone ${toneRate.toExponential(2)}`);
 }
 
 // ---- 3. clipboard ----

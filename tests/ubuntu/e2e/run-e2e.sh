@@ -9,7 +9,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-BIN="${1:?tailremote binary}"
+BIN="$(readlink -f "${1:?tailremote binary}")"
+export TR_APP_EXEC="$BIN"
 PWDIR="${2:-$HOME/pw}"
 if [[ -z "${CHROME:-}" ]]; then
   for c in /usr/bin/google-chrome /usr/bin/google-chrome-stable /snap/bin/chromium; do
@@ -100,6 +101,14 @@ chmod +x "$WORK/restart.sh"
 } >"$WORK/hostcopy.sh"
 chmod +x "$WORK/hostcopy.sh"
 export TR_HOST_COPY_CMD="$WORK/hostcopy.sh"
+# Plays a WAV file on the host desktop's default PipeWire sink.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'source %q\n' "$WORK/session-env.sh"
+  echo 'exec pw-play "$@"'
+} >"$WORK/hostplay.sh"
+chmod +x "$WORK/hostplay.sh"
+export TR_HOST_PLAY_CMD="$WORK/hostplay.sh"
 export BIN ROOT HOSTLOG WORK
 export TR_RESTART_CMD="$WORK/restart.sh"
 export TR_RESULTS="$WORK/results.json"

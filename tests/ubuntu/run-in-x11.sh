@@ -90,6 +90,8 @@ if command -v pipewire >/dev/null; then
   pipewire >>"$LOG" 2>&1 & pids+=($!)
   sleep 0.5
   wireplumber >>"$LOG" 2>&1 & pids+=($!)
+  # Ubuntu desktops run pipewire-pulse too (a sink to capture audio from).
+  if command -v pipewire-pulse >/dev/null; then pipewire-pulse >>"$LOG" 2>&1 & pids+=($!); fi
 fi
 
 set +e
