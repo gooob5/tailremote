@@ -344,9 +344,10 @@ bool tr_omarchy_detect_ai_cli(char *out_name, size_t cap) {
 }
 
 pid_t tr_omarchy_copy_text_spawn(const char *text) {
-    /* GNOME: wl-copy cannot take the selection there; use our own `copy`
-     * subcommand (Mutter RemoteDesktop clipboard) instead. */
-    const bool via_self = tr_desktop_backend() == TR_DESKTOP_GNOME;
+    /* GNOME / X11: wl-copy cannot take the selection there; use our own
+     * `copy` subcommand (Mutter clipboard or X11 selection owner) instead. */
+    const bool via_self = tr_desktop_backend() == TR_DESKTOP_GNOME ||
+                          tr_desktop_backend() == TR_DESKTOP_X11;
     if (!text || !*text || (!via_self && !tr_proc_find_in_path("wl-copy"))) return -1;
 
     int mfd = memfd_create("tr-clip", MFD_CLOEXEC);

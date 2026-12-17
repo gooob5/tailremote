@@ -20,7 +20,13 @@ export CHROME="${CHROME:?no H.264-capable Chrome/Chromium found; set CHROME}"
 
 if [[ -z "${TR_IN_SESSION:-}" ]]; then
   export TR_IN_SESSION=1
-  exec "$ROOT/tests/ubuntu/run-in-gnome-headless.sh" -- "$0" "$@"
+  # TR_SESSION=gnome (default, headless GNOME Shell) or x11 (Xvfb + TR_X11_WM).
+  case "${TR_SESSION:-gnome}" in
+    gnome) exec "$ROOT/tests/ubuntu/run-in-gnome-headless.sh" -- "$0" "$@" ;;
+    x11) export TR_EXPECT_VIRTUAL="${TR_EXPECT_VIRTUAL:-0}"
+         exec "$ROOT/tests/ubuntu/run-in-x11.sh" -- "$0" "$@" ;;
+    *) echo "TR_SESSION must be gnome or x11" >&2; exit 2 ;;
+  esac
 fi
 
 WORK="$(mktemp -d /tmp/tr-e2e.XXXXXX)"
@@ -56,8 +62,10 @@ stop_host() {
   echo '#!/usr/bin/env bash'
   # Restore the test session environment (the browser runs with the real
   # user bus, and this script inherits the browser's environment).
-  printf 'export DBUS_SESSION_BUS_ADDRESS=%q XDG_RUNTIME_DIR=%q WAYLAND_DISPLAY=%q XDG_CURRENT_DESKTOP=%q XDG_SESSION_TYPE=%q\n' \
-    "$DBUS_SESSION_BUS_ADDRESS" "$XDG_RUNTIME_DIR" "$WAYLAND_DISPLAY" "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
+  for v in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY \
+           XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND; do
+    if [[ -n "${!v:-}" ]]; then printf 'export %s=%q\n' "$v" "${!v}"; else echo "unset $v"; fi
+  done
   declare -f start_host stop_host
   echo 'stop_host; start_host'
 } >"$WORK/restart.sh"

@@ -65,3 +65,15 @@ void tr_desktop_describe(char *out, unsigned cap) {
     snprintf(out, cap, "%s (%s) backend=%s", cd[0] ? cd : "unknown desktop", kind,
              tr_desktop_name(tr_desktop_backend()));
 }
+
+bool tr_desktop_supports_virtual_displays(void) {
+    switch (tr_desktop_backend()) {
+    case TR_DESKTOP_HYPRLAND: return true;
+    case TR_DESKTOP_GNOME: {
+        /* Mutter creates virtual monitors only as a Wayland compositor. */
+        const char *st = getenv("XDG_SESSION_TYPE");
+        return !(st && strcasecmp(st, "x11") == 0);
+    }
+    default: return false;
+    }
+}

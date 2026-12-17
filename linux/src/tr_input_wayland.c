@@ -1,7 +1,7 @@
 #include "tr_input_wayland_internal.h"
 #include "tr_desktop.h"
 #include "tr_inhibit.h"
-#include "input/tr_input_gnome.h"
+#include "input/tr_input_alt.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
     TR_BTN_LEFT   = 0x110,
@@ -394,10 +394,12 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         return NULL;
     }
 
-    if (tr_desktop_backend() == TR_DESKTOP_GNOME) {
-        in->gnome = tr_input_gnome_create(display_id);
-        if (!in->gnome || pthread_mutex_init(&in->lock, NULL) != 0) {
-            tr_input_gnome_destroy(in->gnome);
+    const tr_input_alt_ops_t *alt = tr_input_alt_active();
+    if (alt) {
+        in->alt_ops = alt;
+        in->alt = alt->create(display_id);
+        if (!in->alt || pthread_mutex_init(&in->lock, NULL) != 0) {
+            if (in->alt) alt->destroy(in->alt);
             free(in);
             return NULL;
         }
@@ -469,8 +471,8 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_set_output(in->gnome, display_id);
+    if (in->alt) {
+        in->alt_ops->set_output(in->alt, display_id);
         return;
     }
 
@@ -492,8 +494,8 @@ void tr_input_destroy(tr_input_t *in) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_destroy(in->gnome);
+    if (in->alt) {
+        in->alt_ops->destroy(in->alt);
         tr_inhibit_destroy(in->inhibit);
         pthread_mutex_destroy(&in->lock);
         free(in);
@@ -573,8 +575,8 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_mouse_move(in->gnome, norm_x, norm_y);
+    if (in->alt) {
+        in->alt_ops->mouse_move(in->alt, norm_x, norm_y);
         return;
     }
 
@@ -602,8 +604,8 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     if (!in || button_index > 4u) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_mouse_button(in->gnome, button_index, down);
+    if (in->alt) {
+        in->alt_ops->mouse_button(in->alt, button_index, down);
         return;
     }
 
@@ -636,8 +638,8 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_mouse_wheel(in->gnome, dx, dy);
+    if (in->alt) {
+        in->alt_ops->mouse_wheel(in->alt, dx, dy);
         return;
     }
 
@@ -677,8 +679,8 @@ void tr_input_release_all(tr_input_t *in) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_release_all(in->gnome);
+    if (in->alt) {
+        in->alt_ops->release_all(in->alt);
         return;
     }
 
@@ -732,7 +734,7 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
     if (!in) {
         return;
     }
-    if (in->gnome) {
+    if (in->alt) {
         pthread_mutex_lock(&in->lock);
         if (active && !in->inhibit) {
             in->inhibit = tr_inhibit_create("Active TailRemote remote desktop session");
@@ -772,7 +774,7 @@ void tr_input_text(tr_input_t *in, const char *utf8) {
     if (!in || !utf8) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_text(in->gnome, utf8);
+    if (in->alt && in->alt_ops->text) {
+        in->alt_ops->text(in->alt, utf8);
     }
 }

@@ -37,6 +37,7 @@ env:
     build-essential cmake ninja-build pkgconf python3 binutils
     libwayland-dev wayland-protocols libpipewire-0.3-dev libssl-dev
     libsystemd-dev libopenh264-dev
+    libx11-dev libxext-dev libxtst-dev libxrandr-dev libxfixes-dev libxdamage-dev
   PACKAGE_DEPS: debhelper dpkg-dev fakeroot lintian desktop-file-utils sudo
 
 jobs:
@@ -115,7 +116,7 @@ jobs:
           path: dist/tailremote_*.deb
 
   gnome-live:
-    name: Live GNOME session + browser E2E (24.04)
+    name: Live GNOME / KDE X11 sessions + browser E2E (24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -126,7 +127,8 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             $BUILD_DEPS gnome-shell mutter pipewire wireplumber pipewire-pulse \
-            dbus-daemon python3-gi gir1.2-gtk-3.0 libopenh264-7 libglib2.0-bin
+            dbus-daemon python3-gi gir1.2-gtk-3.0 libopenh264-7 libglib2.0-bin \
+            xvfb x11-utils openbox kwin-x11 dbus-x11
 
       - name: Build (Debug)
         run: |
@@ -150,6 +152,26 @@ jobs:
       - name: Browser end-to-end (viewer <-> host <-> GNOME)
         env:
           CHROME: /usr/bin/google-chrome
+          TR_EXPECT_BACKEND: gnome
+        run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
+
+      - name: X11 backend - clipboard interop (Xvfb + openbox)
+        run: tests/ubuntu/run-in-x11.sh --wm openbox -- tests/ubuntu/x11/test-x11-clipboard.sh "$PWD/build/tailremote"
+
+      - name: X11 backend - browser end-to-end (KDE KWin X11 compositor)
+        env:
+          CHROME: /usr/bin/google-chrome
+          TR_SESSION: x11
+          TR_X11_WM: kwin_x11
+          TR_EXPECT_BACKEND: x11
+        run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
+
+      - name: GNOME on Xorg - browser end-to-end
+        env:
+          CHROME: /usr/bin/google-chrome
+          TR_SESSION: x11
+          TR_X11_WM: gnome-shell
+          TR_EXPECT_BACKEND: gnome
         run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
 
       - name: Upload e2e logs

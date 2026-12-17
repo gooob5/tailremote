@@ -1,4 +1,5 @@
 #include "tr_autostart.h"
+#include "tr_desktop.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
@@ -77,8 +78,11 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "launchAtLogin", tr_autostart_uses_systemd() && tr_autostart_systemd_enabled());
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
     tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+    /* X11 (incl. Mutter on Xorg) cannot add outputs without a dummy driver. */
+    bool vdisp = tr_desktop_supports_virtual_displays();
+    tr_jb_kv_bool(&jb, "virtualDisplays", vdisp);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", vdisp);
+    tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

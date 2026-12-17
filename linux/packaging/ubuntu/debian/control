@@ -12,6 +12,8 @@ Build-Depends: debhelper-compat (= 13),
                libssl-dev (>= 3.0),
                libsystemd-dev,
                libopenh264-dev,
+               libx11-dev, libxext-dev, libxtst-dev, libxrandr-dev,
+               libxfixes-dev, libxdamage-dev,
                python3,
                binutils
 Standards-Version: 4.6.2
@@ -38,5 +40,6 @@ Description: low-latency remote desktop host for the browser (TailRemote)
  .
  On Ubuntu GNOME (Wayland and Xorg) the host uses Mutter's remote-desktop
  and screen-cast D-Bus services for capture, input, clipboard and virtual
- displays, with PipeWire for video and audio. A systemd user service starts
- it with the graphical session.
+ displays, with PipeWire for video and audio. Other Xorg sessions (KDE Plasma
+ X11, Xfce, MATE, ...) use MIT-SHM capture, XTEST input and the X11
+ clipboard. A systemd user service starts it with the graphical session.

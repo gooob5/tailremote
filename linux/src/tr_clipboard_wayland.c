@@ -1,5 +1,6 @@
 #include "tr_desktop.h"
 #include "gnome/tr_clipboard_gnome.h"
+#include "x11/tr_clipboard_x11.h"
 #include "tr_input.h"
 #include "tr_proc.h"
 
@@ -131,6 +132,11 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
         return tr_clipboard_gnome_read(mime_out, mime_cap, data_out, len_out);
     }
 #endif
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_desktop_backend() == TR_DESKTOP_X11) {
+        return tr_clipboard_x11_read(mime_out, mime_cap, data_out, len_out);
+    }
+#endif
 
     /* Probe advertised MIME types first */
     const char *list_argv[] = { "wl-paste", "--list-types", NULL };
@@ -206,6 +212,11 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
 #ifdef TAILREMOTE_HAS_GNOME
     if (tr_desktop_backend() == TR_DESKTOP_GNOME) {
         return tr_clipboard_gnome_write(mime, data, len);
+    }
+#endif
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_desktop_backend() == TR_DESKTOP_X11) {
+        return tr_clipboard_x11_write(mime, data, len);
     }
 #endif
 

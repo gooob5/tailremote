@@ -102,11 +102,13 @@ const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 const http404 = [];
 let restarting = false;
+const expectedHttpErrors = new Set();
 page.on('response', (r) => {
   if (r.status() < 400 || r.status() === 401) return;
   const p = new URL(r.url()).pathname;
   // After a host restart the viewer's old session id is gone: 404s on it are expected.
   if (restarting && r.status() === 404 && p.startsWith('/api/sessions/')) return;
+  if (expectedHttpErrors.has(p) && r.request().method() === 'POST') return;
   http404.push(r.status() + ' ' + p);
 });
 
@@ -120,6 +122,12 @@ const st = await waitFor(async () => {
 check(st, 'video decodes after connect', st ? `${st.w}x${st.h} ${st.codec} in ${Date.now() - t0} ms` : 'timeout');
 const status = (await api(page, '/api/status')).json;
 const primary = status?.displays?.find((d) => d.primary) || status?.displays?.[0];
+if (process.env.TR_EXPECT_BACKEND) {
+  check(status?.desktopBackend === process.env.TR_EXPECT_BACKEND, `desktop backend is ${process.env.TR_EXPECT_BACKEND}`,
+    String(status?.desktopBackend));
+} else {
+  console.log(`# desktop backend: ${status?.desktopBackend}`);
+}
 // The host may downscale to the negotiated H.264 level (tr_capture_fit_size);
 // the decoded size must match what the host reports and keep the aspect ratio.
 const sess0 = status?.sessions?.[0];
@@ -225,9 +233,20 @@ check(!fs.existsSync(path.join(HOME, 'evil.txt')) && !fs.existsSync(path.join(pa
   'upload path traversal neutralised', JSON.stringify(trav));
 
 // ---- 5. virtual display ----
+const expectVirtual = process.env.TR_EXPECT_VIRTUAL !== '0';
+if (!expectVirtual) expectedHttpErrors.add('/api/displays');
 const vd = await api(page, '/api/displays', 'POST', { width: 1024, height: 768, hiDPI: false });
-check(vd.status === 200 && vd.json?.id, 'create virtual display', JSON.stringify(vd.json));
-const vid = vd.json?.id;
+if (expectVirtual) {
+  check(vd.status === 200 && vd.json?.id, 'create virtual display', JSON.stringify(vd.json));
+} else {
+  // Backends without virtual outputs (X11) must refuse cleanly, not crash.
+  check(vd.status >= 400 && vd.status < 600 && !vd.json?.id, 'virtual display refused on this backend',
+    `${vd.status} ${JSON.stringify(vd.json)}`);
+  const alive = await api(page, '/api/status');
+  check(alive.status === 200, 'host alive after refused virtual display');
+  check(alive.json?.virtualDisplays === false, 'status advertises no virtual displays (viewer hides the button)');
+}
+const vid = expectVirtual ? vd.json?.id : null;
 if (vid) {
   const st2 = (await api(page, '/api/status')).json;
   const row = st2.displays.find((d) => d.id === vid);
@@ -280,7 +299,13 @@ if (process.env.TR_RESTART_CMD) {
 
 const sessions = (await api(page, '/api/status')).json?.sessions || [];
 check(sessions.length >= 1, 'session listed in status');
-check(consoleErrors.filter((e) => !/favicon|i18n|dl\.tailremote|404 \(Not Found\)/.test(e)).length === 0, 'no viewer console errors',
+// The deliberate refused POST /api/displays (no virtual outputs) logs one resource error.
+let allowedRefusal = expectVirtual ? 0 : 1;
+check(consoleErrors.filter((e) => {
+  if (/favicon|i18n|dl\.tailremote|404 \(Not Found\)/.test(e)) return false;
+  if (allowedRefusal > 0 && /status of 50[01]/.test(e)) { allowedRefusal--; return false; }
+  return true;
+}).length === 0, 'no viewer console errors',
   consoleErrors.slice(0, 3).join(' | '));
 
 check(http404.length === 0, 'no failing HTTP requests from viewer', [...new Set(http404)].join(', '));

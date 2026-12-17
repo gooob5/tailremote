@@ -915,7 +915,11 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
     tr_mutter_registry_put(name, s);
     pthread_mutex_unlock(&g_virt_mu);
     if (!v->connector[0]) {
+        /* Mutter on X11 accepts RecordVirtual but adds no monitor: report
+         * failure instead of a display nobody can see. */
         fprintf(stderr, "[tailremote] mutter: virtual monitor %s did not appear in DisplayConfig\n", name);
+        tr_mutter_virtual_remove(name);
+        return -1;
     }
     return 0;
 }

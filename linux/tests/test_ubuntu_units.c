@@ -15,6 +15,7 @@
 #include "gnome/tr_mutter.h"
 #include "input/tr_input_gnome.h"
 #include "tr_autostart.h"
+#include "x11/tr_x11.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -211,7 +212,46 @@ static void test_autostart_parse(void) {
     CHECK(!tr_autostart_parse_is_enabled(NULL));
 }
 
+static void test_x11_helpers(void) {
+    CHECK(tr_x11_button(0) == 1 && tr_x11_button(1) == 2 && tr_x11_button(2) == 3);
+    CHECK(tr_x11_button(3) == 8 && tr_x11_button(4) == 9 && tr_x11_button(5) == 0);
+
+    double acc = 0;
+    CHECK(tr_x11_wheel_clicks(&acc, 30) == 0);   /* below one notch: carried */
+    CHECK(tr_x11_wheel_clicks(&acc, 30) == 1);   /* 60 -> 1 click, 10 left */
+    CHECK(fabs(acc - 10) < 1e-9);
+    CHECK(tr_x11_wheel_clicks(&acc, -20) == 0);  /* direction change drops leftover */
+    CHECK(fabs(acc + 20) < 1e-9);
+    CHECK(tr_x11_wheel_clicks(&acc, -280) == -6);
+    CHECK(tr_x11_wheel_clicks(&acc, NAN) == 0);
+    acc = 0;
+    CHECK(tr_x11_wheel_clicks(&acc, 1e9) == 200); /* clamped to 10000 px */
+    CHECK(tr_x11_wheel_clicks(NULL, 100) == 0);
+
+    /* Cursor blend: 4x4 grey frame, 2x2 cursor: opaque red, 50% white, transparent, clipped. */
+    uint8_t fr[4 * 4 * 4];
+    memset(fr, 100, sizeof(fr));
+    uint32_t cur[4] = { 0xffff0000u, 0x80808080u, 0x00000000u, 0xff00ff00u };
+    tr_x11_blend_cursor(fr, 4, 4, 16, cur, 2, 2, 1, 1);
+    const uint8_t *p11 = fr + 1 * 16 + 1 * 4, *p21 = fr + 1 * 16 + 2 * 4, *p12 = fr + 2 * 16 + 1 * 4, *p22 = fr + 2 * 16 + 2 * 4;
+    CHECK(p11[0] == 0 && p11[1] == 0 && p11[2] == 255);        /* B G R */
+    CHECK(p21[0] == 0x80 + 50 && p21[2] == 0x80 + 50);         /* 128 + 100*127/255 */
+    CHECK(p12[0] == 100 && p12[1] == 100 && p12[2] == 100);    /* transparent */
+    CHECK(p22[1] == 255 && p22[0] == 0);
+    CHECK(fr[0] == 100);                                       /* untouched */
+    /* Fully off-frame and negative positions do not write out of bounds. */
+    uint8_t before[sizeof(fr)];
+    memcpy(before, fr, sizeof(fr));
+    tr_x11_blend_cursor(fr, 4, 4, 16, cur, 2, 2, -5, -5);
+    tr_x11_blend_cursor(fr, 4, 4, 16, cur, 2, 2, 10, 10);
+    CHECK(memcmp(before, fr, sizeof(fr)) == 0);
+    tr_x11_blend_cursor(fr, 4, 4, 16, cur, 2, 2, -1, -1); /* only cur[3] lands at (0,0) */
+    CHECK(fr[1] == 255 && fr[0] == 0);
+    tr_x11_blend_cursor(fr, 4, 4, 8, cur, 2, 2, 0, 0); /* stride too small: ignored */
+}
+
 int main(void) {
+    test_x11_helpers();
     test_desktop_decide();
     test_keysym();
     test_utf8();

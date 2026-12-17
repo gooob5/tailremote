@@ -248,6 +248,7 @@ static const tr_capture_alt_ops_t k_gnome_capture = {
 
 static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_name, size_t cap) {
     (void)scale; /* Mutter picks the virtual monitor scale from its own policy. */
+    if (!tr_desktop_supports_virtual_displays()) return -1;
     const char *name = "TAILREMOTE";
     if (tr_mutter_virtual_ensure(name, w, h, fps) != 0) return -1;
     if (out_name && cap) snprintf(out_name, cap, "%s", name);

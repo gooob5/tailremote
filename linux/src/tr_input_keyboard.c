@@ -1,6 +1,6 @@
 #include "tr_input_keymap.h"
 #include "tr_input_wayland_internal.h"
-#include "input/tr_input_gnome.h"
+#include "input/tr_input_alt.h"
 
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode) {
     if (keycode >= 256) {
@@ -327,8 +327,8 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
     if (!in || !dom_code) {
         return;
     }
-    if (in->gnome) {
-        tr_input_gnome_key(in->gnome, dom_code, down, mods);
+    if (in->alt) {
+        in->alt_ops->key(in->alt, dom_code, down, mods);
         return;
     }
 

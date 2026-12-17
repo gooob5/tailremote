@@ -41,6 +41,9 @@ tr_desktop_t tr_desktop_decide(const tr_desktop_env_t *env);
 /* Cached process-wide backend. */
 tr_desktop_t tr_desktop_backend(void);
 
+/* Can the active backend add virtual (headless) outputs? */
+bool tr_desktop_supports_virtual_displays(void);
+
 /* Re-evaluate on next tr_desktop_backend() call (e.g. after a session change). */
 void tr_desktop_reset(void);
 

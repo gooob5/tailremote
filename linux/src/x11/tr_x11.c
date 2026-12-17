@@ -1,0 +1,114 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "x11/tr_x11.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <X11/Xlib.h>
+#include <X11/extensions/Xrandr.h>
+
+static pthread_once_t g_threads_once = PTHREAD_ONCE_INIT;
+static void init_threads(void) { XInitThreads(); }
+
+static int quiet_errors(Display *d, XErrorEvent *e) {
+    (void)d;
+    (void)e;
+    return 0; /* BadWindow from vanished requestors etc. must not exit() */
+}
+
+void *tr_x11_open(void) {
+    pthread_once(&g_threads_once, init_threads);
+    Display *d = XOpenDisplay(NULL);
+    if (d) XSetErrorHandler(quiet_errors);
+    return d;
+}
+
+void tr_x11_close(void *dpy) {
+    if (dpy) XCloseDisplay((Display *)dpy);
+}
+
+static int mode_refresh(XRRScreenResources *res, RRMode id) {
+    for (int i = 0; res && i < res->nmode; i++) {
+        XRRModeInfo *m = &res->modes[i];
+        if (m->id != id) continue;
+        double vt = (double)m->vTotal;
+        if (m->modeFlags & RR_DoubleScan) vt *= 2;
+        if (m->modeFlags & RR_Interlace) vt /= 2;
+        if (m->hTotal && vt > 0) return (int)((double)m->dotClock / ((double)m->hTotal * vt) + 0.5);
+    }
+    return 0;
+}
+
+int tr_x11_monitors(void *dpyv, tr_x11_monitor_t *out, int max_out) {
+    Display *dpy = (Display *)dpyv;
+    if (!dpy || !out || max_out <= 0) return 0;
+    Window root = DefaultRootWindow(dpy);
+    int n = 0, ev, er;
+    if (XRRQueryExtension(dpy, &ev, &er)) {
+        int nmon = 0;
+        XRRMonitorInfo *mons = XRRGetMonitors(dpy, root, True, &nmon);
+        XRRScreenResources *res = XRRGetScreenResourcesCurrent(dpy, root);
+        for (int i = 0; mons && i < nmon && n < max_out; i++) {
+            tr_x11_monitor_t *m = &out[n];
+            memset(m, 0, sizeof(*m));
+            char *name = mons[i].name ? XGetAtomName(dpy, mons[i].name) : NULL;
+            snprintf(m->name, sizeof(m->name), "%s", name && name[0] ? name : "X11-0");
+            if (name) XFree(name);
+            m->x = mons[i].x;
+            m->y = mons[i].y;
+            m->width = mons[i].width;
+            m->height = mons[i].height;
+            m->primary = mons[i].primary != 0;
+            m->refresh_hz = 60;
+            if (res && mons[i].noutput > 0) {
+                XRROutputInfo *oi = XRRGetOutputInfo(dpy, res, mons[i].outputs[0]);
+                if (oi && oi->crtc) {
+                    XRRCrtcInfo *ci = XRRGetCrtcInfo(dpy, res, oi->crtc);
+                    if (ci) {
+                        int hz = mode_refresh(res, ci->mode);
+                        if (hz > 0) m->refresh_hz = hz;
+                        XRRFreeCrtcInfo(ci);
+                    }
+                }
+                if (oi) XRRFreeOutputInfo(oi);
+            }
+            if (m->width > 0 && m->height > 0) n++;
+        }
+        if (res) XRRFreeScreenResources(res);
+        if (mons) XRRFreeMonitors(mons);
+    }
+    if (n == 0) {
+        memset(&out[0], 0, sizeof(out[0]));
+        snprintf(out[0].name, sizeof(out[0].name), "X11-0");
+        out[0].width = DisplayWidth(dpy, DefaultScreen(dpy));
+        out[0].height = DisplayHeight(dpy, DefaultScreen(dpy));
+        out[0].refresh_hz = 60;
+        out[0].primary = true;
+        n = 1;
+    }
+    bool any_primary = false;
+    for (int i = 0; i < n; i++) any_primary |= out[i].primary;
+    if (!any_primary) out[0].primary = true;
+    return n;
+}
+
+bool tr_x11_find_monitor(void *dpy, const char *id, tr_x11_monitor_t *out) {
+    tr_x11_monitor_t mons[16];
+    int n = tr_x11_monitors(dpy, mons, 16);
+    if (n <= 0) return false;
+    if (id && id[0]) {
+        for (int i = 0; i < n; i++) {
+            if (strcmp(mons[i].name, id) == 0) { *out = mons[i]; return true; }
+        }
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        if (mons[i].primary) { *out = mons[i]; return true; }
+    }
+    *out = mons[0];
+    return true;
+}

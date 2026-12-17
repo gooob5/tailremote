@@ -11,20 +11,12 @@
 #include <string.h>
 
 #include "tr_input.h"
-
-
+#include "input/tr_input_alt.h"
+#include "tr_desktop.h"
 
 #ifndef TAILREMOTE_HAS_GNOME
 
-tr_input_gnome_t *tr_input_gnome_create(const char *d) { (void)d; return NULL; }
-void tr_input_gnome_set_output(tr_input_gnome_t *g, const char *d) { (void)g; (void)d; }
-void tr_input_gnome_mouse_move(tr_input_gnome_t *g, double x, double y) { (void)g; (void)x; (void)y; }
-void tr_input_gnome_mouse_button(tr_input_gnome_t *g, uint32_t b, bool d) { (void)g; (void)b; (void)d; }
-void tr_input_gnome_mouse_wheel(tr_input_gnome_t *g, double x, double y) { (void)g; (void)x; (void)y; }
-void tr_input_gnome_key(tr_input_gnome_t *g, const char *c, bool d, uint8_t m) { (void)g; (void)c; (void)d; (void)m; }
-void tr_input_gnome_text(tr_input_gnome_t *g, const char *t) { (void)g; (void)t; }
-void tr_input_gnome_release_all(tr_input_gnome_t *g) { (void)g; }
-void tr_input_gnome_destroy(tr_input_gnome_t *g) { (void)g; }
+const tr_input_alt_ops_t *tr_input_gnome_ops(void) { return NULL; }
 
 #else
 
@@ -264,4 +256,32 @@ void tr_input_gnome_destroy(tr_input_gnome_t *g) {
     free(g);
 }
 
+static void *g_create(const char *d) { return tr_input_gnome_create(d); }
+static void g_set_output(void *g, const char *d) { tr_input_gnome_set_output(g, d); }
+static void g_move(void *g, double x, double y) { tr_input_gnome_mouse_move(g, x, y); }
+static void g_button(void *g, uint32_t b, bool d) { tr_input_gnome_mouse_button(g, b, d); }
+static void g_wheel(void *g, double x, double y) { tr_input_gnome_mouse_wheel(g, x, y); }
+static void g_key(void *g, const char *c, bool d, uint8_t m) { tr_input_gnome_key(g, c, d, m); }
+static void g_text(void *g, const char *t) { tr_input_gnome_text(g, t); }
+static void g_release(void *g) { tr_input_gnome_release_all(g); }
+static void g_destroy(void *g) { tr_input_gnome_destroy(g); }
+
+static const tr_input_alt_ops_t k_gnome_input = {
+    "gnome", g_create, g_set_output, g_move, g_button, g_wheel, g_key, g_text, g_release, g_destroy,
+};
+
+const tr_input_alt_ops_t *tr_input_gnome_ops(void) { return &k_gnome_input; }
+
 #endif
+
+#ifndef TAILREMOTE_HAS_X11
+const tr_input_alt_ops_t *tr_input_x11_ops(void) { return NULL; }
+#endif
+
+const tr_input_alt_ops_t *tr_input_alt_active(void) {
+    switch (tr_desktop_backend()) {
+    case TR_DESKTOP_GNOME: return tr_input_gnome_ops();
+    case TR_DESKTOP_X11: return tr_input_x11_ops();
+    default: return NULL;
+    }
+}

@@ -25,6 +25,15 @@ if(TAILREMOTE_ENABLE_GNOME AND LIBSYSTEMD_FOUND AND PIPEWIRE_FOUND)
   set(TR_HAS_GNOME ON)
 endif()
 # Software H.264 fallback: compile against OpenH264 headers, dlopen at runtime.
+option(TAILREMOTE_ENABLE_X11 "Build the X11 (XShm/XTest/RandR) desktop backend" ON)
+set(TR_HAS_X11 OFF)
+if(TAILREMOTE_ENABLE_X11)
+  pkg_check_modules(X11DEPS QUIET IMPORTED_TARGET x11 xext xtst xrandr xfixes xdamage)
+  if(X11DEPS_FOUND)
+    set(TR_HAS_X11 ON)
+  endif()
+endif()
+message(STATUS "TailRemote: X11 backend=${TR_HAS_X11}")
 option(TAILREMOTE_ENABLE_OPENH264 "Build OpenH264 software encoder fallback" ON)
 set(TR_HAS_OPENH264 OFF)
 if(TAILREMOTE_ENABLE_OPENH264)
@@ -171,6 +180,11 @@ set(TR_LINUX_SOURCES
   src/tr_inhibit.c
   src/gnome/tr_gnome_util.c
   src/tr_autostart.c
+  src/x11/tr_x11.c
+  src/x11/tr_x11_util.c
+  src/x11/tr_clipboard_x11.c
+  src/capture/tr_capture_x11.c
+  src/input/tr_input_x11.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
@@ -229,6 +243,10 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(TR_HAS_X11)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::X11DEPS)
 endif()
 if(TR_HAS_OPENH264)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_OPENH264=1
@@ -387,6 +405,7 @@ if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
     src/gnome/tr_gnome_util.c
+    src/x11/tr_x11_util.c
     src/encoder/tr_sw_convert.c
   )
   target_include_directories(test_ubuntu_units PRIVATE
