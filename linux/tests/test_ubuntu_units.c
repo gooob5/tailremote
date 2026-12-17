@@ -16,6 +16,7 @@
 #include "input/tr_input_gnome.h"
 #include "tr_autostart.h"
 #include "x11/tr_x11.h"
+#include "portal/tr_portal.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -69,6 +70,56 @@ static void test_desktop_decide(void) {
     CHECK(strcmp(tr_desktop_name(TR_DESKTOP_GNOME), "gnome") == 0);
     CHECK(strcmp(tr_desktop_name(TR_DESKTOP_HYPRLAND), "hyprland") == 0);
     CHECK(strcmp(tr_desktop_name(TR_DESKTOP_X11), "x11") == 0);
+    CHECK(strcmp(tr_desktop_name(TR_DESKTOP_PORTAL), "portal") == 0);
+
+    /* KDE Plasma Wayland: no Mutter, portal offers RemoteDesktop. */
+    memset(&e, 0, sizeof(e));
+    e.gnome_built = true; e.x11_built = true;
+    e.session_type = "wayland"; e.wayland_display = true; e.x11_display = true; /* XWayland */
+    e.current_desktop = "KDE"; e.portal_available = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_PORTAL);
+    /* Mutter wins over the portal (GNOME also has portal RemoteDesktop). */
+    e.mutter_available = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_GNOME);
+    e.mutter_available = false;
+    /* Hyprland wins over the portal. */
+    e.hyprland_signature = true;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    e.hyprland_signature = false;
+    /* sway etc. (portal without RemoteDesktop): wlroots path. */
+    e.portal_available = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    /* X11 session never picks the portal. */
+    e.portal_available = true; e.session_type = "x11"; e.wayland_display = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_X11);
+    /* Needs sd-bus (GNOME build option). */
+    e.session_type = "wayland"; e.wayland_display = true; e.gnome_built = false;
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_HYPRLAND);
+    /* Override. */
+    e.gnome_built = true; e.portal_available = false; e.override = "Portal";
+    CHECK(tr_desktop_decide(&e) == TR_DESKTOP_PORTAL);
+}
+
+static void test_portal_helpers(void) {
+    char p[256];
+    CHECK(tr_portal_request_path(":1.42", "tailremote1_7", p, sizeof(p)));
+    CHECK(strcmp(p, "/org/freedesktop/portal/desktop/request/1_42/tailremote1_7") == 0);
+    CHECK(tr_portal_request_path("1.5", "t", p, sizeof(p)));
+    CHECK(strcmp(p, "/org/freedesktop/portal/desktop/request/1_5/t") == 0);
+    CHECK(!tr_portal_request_path(":1.42", "bad-token", p, sizeof(p))); /* '-' not allowed in object paths */
+    CHECK(!tr_portal_request_path(":1.42", "", p, sizeof(p)));
+    CHECK(!tr_portal_request_path(":1.42", "t", p, 20)); /* truncated */
+    CHECK(!tr_portal_request_path(NULL, "t", p, sizeof(p)));
+
+    CHECK(tr_portal_token_valid("235721fd-47eb-4568-86f9-b9fe9c726334"));
+    CHECK(!tr_portal_token_valid(""));
+    CHECK(!tr_portal_token_valid(NULL));
+    CHECK(!tr_portal_token_valid("has space"));
+    CHECK(!tr_portal_token_valid("new\nline"));
+    char big[300];
+    memset(big, 'a', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    CHECK(!tr_portal_token_valid(big)); /* > 256 chars */
 }
 
 static void test_keysym(void) {
@@ -253,6 +304,7 @@ static void test_x11_helpers(void) {
 int main(void) {
     test_x11_helpers();
     test_desktop_decide();
+    test_portal_helpers();
     test_keysym();
     test_utf8();
     test_pick_mime();

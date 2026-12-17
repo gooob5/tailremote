@@ -25,6 +25,7 @@ typedef struct tr_input_alt_ops_s {
 /* NULL when not compiled in. */
 const tr_input_alt_ops_t *tr_input_gnome_ops(void);
 const tr_input_alt_ops_t *tr_input_x11_ops(void);
+const tr_input_alt_ops_t *tr_input_portal_ops(void);
 
 /* Ops for the active desktop backend, or NULL for the built-in wlroots path. */
 const tr_input_alt_ops_t *tr_input_alt_active(void);

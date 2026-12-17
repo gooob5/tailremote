@@ -1,7 +1,8 @@
 #pragma once
 
 /*
- * Alternate (non-wlroots) capture backends: GNOME/Mutter and X11.
+ * Alternate (non-wlroots) capture backends: GNOME/Mutter, X11 and
+ * xdg-desktop-portal (KDE Plasma Wayland).
  * tr_capture_create() picks one through tr_desktop_backend(); the public
  * tr_capture_* functions forward to these ops when cap->alt is set.
  */
@@ -31,6 +32,8 @@ const tr_capture_alt_ops_t *tr_capture_gnome_ops(void);
 const tr_display_alt_ops_t *tr_display_gnome_ops(void);
 const tr_capture_alt_ops_t *tr_capture_x11_ops(void);
 const tr_display_alt_ops_t *tr_display_x11_ops(void);
+const tr_capture_alt_ops_t *tr_capture_portal_ops(void);
+const tr_display_alt_ops_t *tr_display_portal_ops(void);
 
 /* Ops for the active desktop backend, or NULL for the built-in Hyprland path. */
 const tr_capture_alt_ops_t *tr_capture_alt_active(void);

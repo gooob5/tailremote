@@ -105,6 +105,7 @@ tr_desktop_t tr_desktop_decide(const tr_desktop_env_t *env) {
     if (strcasecmp(ov, "hyprland") == 0 || strcasecmp(ov, "wlroots") == 0) return TR_DESKTOP_HYPRLAND;
     if (strcasecmp(ov, "gnome") == 0 && env->gnome_built) return TR_DESKTOP_GNOME;
     if (strcasecmp(ov, "x11") == 0 && env->x11_built) return TR_DESKTOP_X11;
+    if (strcasecmp(ov, "portal") == 0 && env->gnome_built) return TR_DESKTOP_PORTAL;
 
     if (env->hyprland_signature) return TR_DESKTOP_HYPRLAND;
 
@@ -116,6 +117,11 @@ tr_desktop_t tr_desktop_decide(const tr_desktop_env_t *env) {
     bool x11_session = strcasecmp(st, "x11") == 0 || (!env->wayland_display && env->x11_display);
     if (x11_session && env->x11_built && env->x11_display) return TR_DESKTOP_X11;
 
+    /* Other Wayland compositors (KDE Plasma): the portal, when it offers
+     * RemoteDesktop. wlroots compositors without it keep the original
+     * wlroots-protocol path. */
+    if (!x11_session && env->gnome_built && env->portal_available) return TR_DESKTOP_PORTAL;
+
     return TR_DESKTOP_HYPRLAND;
 }
 
@@ -124,6 +130,7 @@ const char *tr_desktop_name(tr_desktop_t d) {
     case TR_DESKTOP_HYPRLAND: return "hyprland";
     case TR_DESKTOP_GNOME: return "gnome";
     case TR_DESKTOP_X11: return "x11";
+    case TR_DESKTOP_PORTAL: return "portal";
     }
     return "unknown";
 }

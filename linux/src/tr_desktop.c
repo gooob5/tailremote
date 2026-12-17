@@ -11,6 +11,7 @@
 #include <strings.h>
 
 #include "gnome/tr_mutter.h"
+#include "portal/tr_portal.h"
 
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -36,6 +37,12 @@ tr_desktop_t tr_desktop_backend(void) {
 #ifdef TAILREMOTE_HAS_GNOME
         env.gnome_built = true;
         if (!env.hyprland_signature) env.mutter_available = tr_mutter_available();
+        /* Only probe the portal when nothing more specific applies: the call
+         * may D-Bus-activate xdg-desktop-portal. */
+        if (!env.hyprland_signature && !env.mutter_available &&
+            strcasecmp(env.session_type, "x11") != 0 && env.wayland_display) {
+            env.portal_available = tr_portal_available();
+        }
 #endif
 #ifdef TAILREMOTE_HAS_X11
         env.x11_built = true;

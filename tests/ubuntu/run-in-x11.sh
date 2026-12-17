@@ -27,7 +27,9 @@ if [[ -z "${TR_INSIDE_DBUS:-}" ]]; then
   dbus-run-session -- "$0" --size "$SIZE" --wm "$WM" -- "$@"
   rc=$?
   set -e
-  rm -rf "$RT"
+  # xdg-document-portal may leave a FUSE mount in the runtime dir.
+  fusermount3 -u "$RT/doc" 2>/dev/null || fusermount -u "$RT/doc" 2>/dev/null || true
+  rm -rf "$RT" 2>/dev/null || true
   exit $rc
 fi
 

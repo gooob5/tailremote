@@ -8,7 +8,7 @@
  * module decides, once per process, which one drives capture, input, virtual
  * displays and clipboard.
  *
- * Override with TAILREMOTE_BACKEND=hyprland|gnome|x11 (useful for testing).
+ * Override with TAILREMOTE_BACKEND=hyprland|gnome|x11|portal (useful for testing).
  */
 
 #include <stdbool.h>
@@ -21,6 +21,7 @@ typedef enum {
     TR_DESKTOP_HYPRLAND = 0, /* wlroots protocols + hyprctl (original host) */
     TR_DESKTOP_GNOME    = 1, /* Mutter RemoteDesktop/ScreenCast D-Bus (Wayland and X11) */
     TR_DESKTOP_X11      = 2, /* Generic X11: XShm/XRandR capture + XTest input */
+    TR_DESKTOP_PORTAL   = 3, /* xdg-desktop-portal RemoteDesktop+ScreenCast (KDE Plasma Wayland) */
 } tr_desktop_t;
 
 typedef struct {
@@ -31,6 +32,7 @@ typedef struct {
     bool wayland_display;        /* WAYLAND_DISPLAY set */
     bool x11_display;            /* DISPLAY set */
     bool mutter_available;       /* org.gnome.Mutter.RemoteDesktop on session bus */
+    bool portal_available;       /* portal RemoteDesktop >= 2 and ScreenCast on session bus */
     bool gnome_built;            /* GNOME backend compiled in */
     bool x11_built;              /* X11 backend compiled in */
 } tr_desktop_env_t;

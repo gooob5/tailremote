@@ -20,12 +20,16 @@ export CHROME="${CHROME:?no H.264-capable Chrome/Chromium found; set CHROME}"
 
 if [[ -z "${TR_IN_SESSION:-}" ]]; then
   export TR_IN_SESSION=1
-  # TR_SESSION=gnome (default, headless GNOME Shell) or x11 (Xvfb + TR_X11_WM).
+  # TR_SESSION=gnome (default, headless GNOME Shell), x11 (Xvfb + TR_X11_WM)
+  # or kde (KDE Plasma Wayland, needs sudo for vkms + a seat session).
   case "${TR_SESSION:-gnome}" in
     gnome) exec "$ROOT/tests/ubuntu/run-in-gnome-headless.sh" -- "$0" "$@" ;;
     x11) export TR_EXPECT_VIRTUAL="${TR_EXPECT_VIRTUAL:-0}"
          exec "$ROOT/tests/ubuntu/run-in-x11.sh" -- "$0" "$@" ;;
-    *) echo "TR_SESSION must be gnome or x11" >&2; exit 2 ;;
+    # KDE Plasma Wayland via xdg-desktop-portal (KWin on vkms in a seat session).
+    kde) export TR_EXPECT_VIRTUAL="${TR_EXPECT_VIRTUAL:-0}" TR_EXPECT_BACKEND="${TR_EXPECT_BACKEND:-portal}"
+         exec "$ROOT/tests/ubuntu/kde/run-kde-seat-session.sh" -- "$0" "$@" ;;
+    *) echo "TR_SESSION must be gnome, x11 or kde" >&2; exit 2 ;;
   esac
 fi
 
@@ -37,6 +41,16 @@ export TR_ORACLE_LOG="$WORK/oracle.jsonl"
 export TR_TOKEN="e2etok"
 export TR_URL="http://127.0.0.1:7442"
 HOSTLOG="$WORK/host.log"
+
+if [[ "${TR_SESSION:-gnome}" == kde ]]; then
+  # Pre-authorize remote desktop for app id "tailremote" the way KRdp
+  # documents it (flatpak permission-set kde-authorized remote-desktop ...),
+  # so no consent dialog is needed in this unattended session.
+  gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
+    --object-path /org/freedesktop/impl/portal/PermissionStore \
+    --method org.freedesktop.impl.portal.PermissionStore.SetPermission \
+    kde-authorized true remote-desktop tailremote "['yes']" >/dev/null
+fi
 
 python3 "$HERE/input_oracle.py" "$TR_ORACLE_LOG" >>"$WORK/oracle.out" 2>&1 &
 ORACLE_PID=$!
@@ -63,7 +77,7 @@ stop_host() {
   # Restore the test session environment (the browser runs with the real
   # user bus, and this script inherits the browser's environment).
   for v in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY \
-           XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND; do
+           XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND XDG_DATA_DIRS; do
     if [[ -n "${!v:-}" ]]; then printf 'export %s=%q\n' "$v" "${!v}"; else echo "unset $v"; fi
   done
   declare -f start_host stop_host

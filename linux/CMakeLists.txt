@@ -176,6 +176,9 @@ set(TR_LINUX_SOURCES
   src/gnome/tr_mutter.c
   src/gnome/tr_clipboard_gnome.c
   src/input/tr_input_gnome.c
+  src/portal/tr_portal.c
+  src/capture/tr_capture_portal.c
+  src/input/tr_input_portal.c
   src/tr_desktop.c
   src/tr_inhibit.c
   src/gnome/tr_gnome_util.c
@@ -405,6 +408,7 @@ if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
     src/gnome/tr_gnome_util.c
+    src/portal/tr_portal.c
     src/x11/tr_x11_util.c
     src/encoder/tr_sw_convert.c
   )

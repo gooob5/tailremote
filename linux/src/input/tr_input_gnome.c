@@ -282,6 +282,7 @@ const tr_input_alt_ops_t *tr_input_alt_active(void) {
     switch (tr_desktop_backend()) {
     case TR_DESKTOP_GNOME: return tr_input_gnome_ops();
     case TR_DESKTOP_X11: return tr_input_x11_ops();
+    case TR_DESKTOP_PORTAL: return tr_input_portal_ops();
     default: return NULL;
     }
 }

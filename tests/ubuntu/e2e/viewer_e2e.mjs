@@ -172,6 +172,8 @@ if (ORACLE) {
   await sleep(200);
   await page.mouse.wheel(0, 240);
   await sleep(300);
+  await page.mouse.wheel(240, 0);
+  await sleep(300);
   await page.locator('#stage').focus();
   await page.keyboard.type('hi2'); // physical keys: shift state comes from real Shift events
   await page.keyboard.press('Enter');
@@ -190,7 +192,12 @@ if (ORACLE) {
     'left click delivered');
   check(ev.some((e) => e.ev === 'press' && e.button === 3), 'right click delivered');
   const sc = ev.filter((e) => e.ev === 'scroll');
-  check(sc.length > 0 && sc.some((e) => e.dy > 0 || e.direction === 1), 'wheel scroll down delivered', `${sc.length} events`);
+  check(sc.length > 0 && sc.some((e) => e.dy > 0 || e.direction === 1), 'wheel scroll down delivered',
+    `${sc.length} events ${JSON.stringify(sc.map((e) => [e.direction, e.dx, e.dy]))}`);
+  check(sc.some((e) => e.dx > 0 || e.direction === 3), 'wheel scroll right delivered',
+    JSON.stringify(sc.map((e) => [e.direction, e.dx, e.dy])));
+  check(!sc.some((e) => e.dy < 0 || e.dx < 0 || e.direction === 0 || e.direction === 2),
+    'no scroll in the opposite direction', JSON.stringify(sc.map((e) => [e.direction, e.dx, e.dy])));
   const typed = ev.filter((e) => e.ev === 'keydown').map((e) => e.char || `<${e.keyval}>`).join('');
   check(typed.includes('hi2'), 'typed text delivered', JSON.stringify(typed));
   check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'Return'), 'Enter delivered');

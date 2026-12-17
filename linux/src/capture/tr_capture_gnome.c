@@ -294,6 +294,7 @@ const tr_capture_alt_ops_t *tr_capture_alt_active(void) {
     switch (tr_desktop_backend()) {
     case TR_DESKTOP_GNOME: return tr_capture_gnome_ops();
     case TR_DESKTOP_X11: return tr_capture_x11_ops();
+    case TR_DESKTOP_PORTAL: return tr_capture_portal_ops();
     default: return NULL;
     }
 }
@@ -302,6 +303,7 @@ const tr_display_alt_ops_t *tr_display_alt_active(void) {
     switch (tr_desktop_backend()) {
     case TR_DESKTOP_GNOME: return tr_display_gnome_ops();
     case TR_DESKTOP_X11: return tr_display_x11_ops();
+    case TR_DESKTOP_PORTAL: return tr_display_portal_ops();
     default: return NULL;
     }
 }
