@@ -17,6 +17,14 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+# GNOME/Mutter + desktop-portal backends (Ubuntu GNOME / KDE) talk D-Bus via sd-bus.
+option(TAILREMOTE_ENABLE_GNOME "Build GNOME (Mutter) and portal desktop backends" ON)
+pkg_check_modules(LIBSYSTEMD QUIET IMPORTED_TARGET libsystemd)
+set(TR_HAS_GNOME OFF)
+if(TAILREMOTE_ENABLE_GNOME AND LIBSYSTEMD_FOUND AND PIPEWIRE_FOUND)
+  set(TR_HAS_GNOME ON)
+endif()
+message(STATUS "TailRemote: PipeWire=${PIPEWIRE_FOUND} GNOME/portal backends=${TR_HAS_GNOME}")
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -130,6 +138,8 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_hypr.c
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
+  src/capture/tr_pw_video.c
+  src/gnome/tr_mutter.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
@@ -187,6 +197,10 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(TR_HAS_GNOME)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_GNOME=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::LIBSYSTEMD)
 endif()
 
 include(CTest)
@@ -329,4 +343,24 @@ if(BUILD_TESTING)
         --host $<TARGET_FILE:tailhttp_test_host>
     )
   endif()
+endif()
+
+# ---- Ubuntu / GNOME backend tests ----
+if(BUILD_TESTING AND TR_HAS_GNOME)
+  add_executable(test_gnome_live
+    tests/test_gnome_live.c
+    src/gnome/tr_mutter.c
+    src/capture/tr_pw_video.c
+  )
+  target_include_directories(test_gnome_live PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_gnome_live PRIVATE _GNU_SOURCE
+    TAILREMOTE_HAS_PIPEWIRE=1 TAILREMOTE_HAS_GNOME=1)
+  target_compile_options(test_gnome_live PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_gnome_live PRIVATE PkgConfig::PIPEWIRE PkgConfig::LIBSYSTEMD pthread)
+  # Skips (77) outside GNOME; run under tests/ubuntu/run-in-gnome-headless.sh for coverage.
+  add_test(NAME test_gnome_live COMMAND test_gnome_live)
+  set_tests_properties(test_gnome_live PROPERTIES SKIP_RETURN_CODE 77 LABELS "ubuntu;live")
 endif()

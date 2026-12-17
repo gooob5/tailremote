@@ -1,0 +1,1084 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "tr_mutter.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef TAILREMOTE_HAS_GNOME
+#include <systemd/sd-bus.h>
+#include "capture/tr_pw_video.h"
+#endif
+
+/* linux/input-event-codes.h values; kept local to avoid a kernel-header dependency. */
+#define TR_BTN_LEFT    0x110
+#define TR_BTN_RIGHT   0x111
+#define TR_BTN_MIDDLE  0x112
+#define TR_BTN_SIDE    0x113
+#define TR_BTN_EXTRA   0x114
+
+int32_t tr_mutter_button_code(uint32_t button_index) {
+    switch (button_index) {
+    case 0: return TR_BTN_LEFT;
+    case 1: return TR_BTN_MIDDLE;
+    case 2: return TR_BTN_RIGHT;
+    case 3: return TR_BTN_SIDE;
+    case 4: return TR_BTN_EXTRA;
+    default: return -1;
+    }
+}
+
+#ifndef TAILREMOTE_HAS_GNOME
+
+bool tr_mutter_available(void) { return false; }
+int tr_mutter_list_displays(tr_display_t *o, int m) { (void)o; (void)m; return -1; }
+tr_mutter_session_t *tr_mutter_session_open(const char *c, int m) { (void)c; (void)m; return NULL; }
+uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { (void)s; return 0; }
+bool tr_mutter_session_closed(tr_mutter_session_t *s) { (void)s; return true; }
+void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) { (void)s; *w = 0; *h = 0; }
+bool tr_mutter_session_connector(tr_mutter_session_t *s, char *o, size_t c) { (void)s; (void)o; (void)c; return false; }
+void tr_mutter_session_ref(tr_mutter_session_t *s) { (void)s; }
+void tr_mutter_session_unref(tr_mutter_session_t *s) { (void)s; }
+int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) { (void)s; (void)x; (void)y; return -1; }
+int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t b, bool p) { (void)s; (void)b; (void)p; return -1; }
+int tr_mutter_pointer_axis(tr_mutter_session_t *s, double x, double y, uint32_t f) { (void)s; (void)x; (void)y; (void)f; return -1; }
+int tr_mutter_pointer_axis_discrete(tr_mutter_session_t *s, uint32_t a, int32_t n) { (void)s; (void)a; (void)n; return -1; }
+int tr_mutter_key_keycode(tr_mutter_session_t *s, uint32_t k, bool p) { (void)s; (void)k; (void)p; return -1; }
+int tr_mutter_key_keysym(tr_mutter_session_t *s, uint32_t k, bool p) { (void)s; (void)k; (void)p; return -1; }
+int tr_mutter_clipboard_enable(tr_mutter_session_t *s) { (void)s; return -1; }
+int tr_mutter_clipboard_read(tr_mutter_session_t *s, const char *m, uint8_t **d, size_t *l) { (void)s; (void)m; (void)d; (void)l; return -1; }
+int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *m, const uint8_t *d, size_t l) { (void)s; (void)m; (void)d; (void)l; return -1; }
+int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *o, size_t c) { (void)s; (void)o; (void)c; return -1; }
+void tr_mutter_registry_put(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
+void tr_mutter_registry_drop(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
+tr_mutter_session_t *tr_mutter_registry_get(const char *d) { (void)d; return NULL; }
+tr_mutter_session_t *tr_mutter_registry_any(void) { return NULL; }
+int tr_mutter_virtual_ensure(const char *n, int w, int h, int f) { (void)n; (void)w; (void)h; (void)f; return -1; }
+int tr_mutter_virtual_remove(const char *n) { (void)n; return -1; }
+int tr_mutter_virtual_set_sink(const char *n, tr_frame_cb c, void *u) { (void)n; (void)c; (void)u; return -1; }
+void tr_mutter_virtual_request_settle(const char *n) { (void)n; }
+bool tr_mutter_virtual_exists(const char *n) { (void)n; return false; }
+bool tr_mutter_virtual_name_for_connector(const char *c, char *o, size_t n) { (void)c; (void)o; (void)n; return false; }
+
+#else
+
+#define RD_BUS     "org.gnome.Mutter.RemoteDesktop"
+#define RD_PATH    "/org/gnome/Mutter/RemoteDesktop"
+#define RD_IFACE   "org.gnome.Mutter.RemoteDesktop"
+#define RDS_IFACE  "org.gnome.Mutter.RemoteDesktop.Session"
+#define SC_BUS     "org.gnome.Mutter.ScreenCast"
+#define SC_PATH    "/org/gnome/Mutter/ScreenCast"
+#define SC_IFACE   "org.gnome.Mutter.ScreenCast"
+#define SCS_IFACE  "org.gnome.Mutter.ScreenCast.Session"
+#define SCST_IFACE "org.gnome.Mutter.ScreenCast.Stream"
+#define DC_BUS     "org.gnome.Mutter.DisplayConfig"
+#define DC_PATH    "/org/gnome/Mutter/DisplayConfig"
+#define DC_IFACE   "org.gnome.Mutter.DisplayConfig"
+
+#define TR_CLIP_MAX (32u * 1024u * 1024u)
+
+struct tr_mutter_session {
+    atomic_int      refs;
+    pthread_mutex_t mu;      /* guards bus */
+    pthread_cond_t  cv;
+    sd_bus         *bus;
+    sd_bus_slot    *slot_stream_added;
+    sd_bus_slot    *slot_closed;
+    sd_bus_slot    *slot_sel_transfer;
+    sd_bus_slot    *slot_sel_owner;
+    char            rd_path[256];
+    char            sc_path[256];
+    char            stream_path[256];
+    char            connector[64];
+    uint32_t        node_id;
+    bool            has_node;
+    atomic_bool     closed;
+    int             stream_w;
+    int             stream_h;
+
+    /* Clipboard state (guarded by mu). */
+    bool            clip_enabled;
+    char            clip_offer_mime[128];
+    uint8_t        *clip_offer;
+    size_t          clip_offer_len;
+    char            clip_owner_mimes[1024];
+    bool            clip_we_own;
+
+    pthread_t       thread;
+    bool            thread_started;
+    int             stop_fd;
+};
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* ---------------- availability ---------------- */
+
+static pthread_mutex_t g_avail_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_avail_checked_ms = 0;
+static bool g_avail = false;
+
+bool tr_mutter_available(void) {
+    pthread_mutex_lock(&g_avail_mu);
+    int64_t now = mono_ms();
+    if (g_avail_checked_ms && now - g_avail_checked_ms < 5000) {
+        bool v = g_avail;
+        pthread_mutex_unlock(&g_avail_mu);
+        return v;
+    }
+    bool ok = false;
+    sd_bus *bus = NULL;
+    if (sd_bus_open_user(&bus) >= 0) {
+        int has = 0;
+        sd_bus_message *reply = NULL;
+        if (sd_bus_call_method(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                               "org.freedesktop.DBus", "NameHasOwner", NULL, &reply, "s", RD_BUS) >= 0) {
+            if (sd_bus_message_read(reply, "b", &has) < 0) has = 0;
+            sd_bus_message_unref(reply);
+        }
+        ok = has != 0;
+        sd_bus_flush_close_unref(bus);
+    }
+    g_avail = ok;
+    g_avail_checked_ms = now;
+    pthread_mutex_unlock(&g_avail_mu);
+    return ok;
+}
+
+/* ---------------- a{sv} helpers ---------------- */
+
+static int append_dict_begin(sd_bus_message *m) { return sd_bus_message_open_container(m, 'a', "{sv}"); }
+static int append_dict_end(sd_bus_message *m) { return sd_bus_message_close_container(m); }
+
+static int append_kv_u(sd_bus_message *m, const char *k, uint32_t v) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r >= 0) r = sd_bus_message_append(m, "s", k);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'v', "u");
+    if (r >= 0) r = sd_bus_message_append(m, "u", v);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    return r;
+}
+static int append_kv_b(sd_bus_message *m, const char *k, int v) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r >= 0) r = sd_bus_message_append(m, "s", k);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'v', "b");
+    if (r >= 0) r = sd_bus_message_append(m, "b", v);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    return r;
+}
+static int append_kv_s(sd_bus_message *m, const char *k, const char *v) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r >= 0) r = sd_bus_message_append(m, "s", k);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'v', "s");
+    if (r >= 0) r = sd_bus_message_append(m, "s", v);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    return r;
+}
+
+/* Read an a{sv} and pull out "mime-types" (as) joined with '\n'. */
+static void read_mime_types_dict(sd_bus_message *m, char *out, size_t cap, bool *is_owner) {
+    if (cap) out[0] = '\0';
+    if (is_owner) *is_owner = false;
+    if (sd_bus_message_enter_container(m, 'a', "{sv}") < 0) return;
+    while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+        const char *key = NULL;
+        if (sd_bus_message_read(m, "s", &key) < 0) break;
+        if (key && strcmp(key, "mime-types") == 0 &&
+            sd_bus_message_enter_container(m, 'v', "(as)") > 0) {
+            /* Mutter wraps the list in a struct: v -> (as). */
+            if (sd_bus_message_enter_container(m, 'r', "as") > 0 &&
+                sd_bus_message_enter_container(m, 'a', "s") > 0) {
+                const char *mt;
+                size_t used = 0;
+                while (sd_bus_message_read(m, "s", &mt) > 0) {
+                    int n = snprintf(out + used, cap > used ? cap - used : 0, "%s%s",
+                                     used ? "\n" : "", mt);
+                    if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+                }
+                sd_bus_message_exit_container(m);
+                sd_bus_message_exit_container(m);
+            }
+            sd_bus_message_exit_container(m);
+        } else if (key && strcmp(key, "session-is-owner") == 0) {
+            int b = 0;
+            if (sd_bus_message_read(m, "v", "b", &b) >= 0 && is_owner) *is_owner = b != 0;
+        } else {
+            sd_bus_message_skip(m, "v");
+        }
+        sd_bus_message_exit_container(m);
+    }
+    sd_bus_message_exit_container(m);
+}
+
+/* ---------------- signal handlers (dispatch thread, mu held) ---------------- */
+
+static int on_stream_added(sd_bus_message *m, void *ud, sd_bus_error *err) {
+    (void)err;
+    tr_mutter_session_t *s = (tr_mutter_session_t *)ud;
+    uint32_t node = 0;
+    if (sd_bus_message_read(m, "u", &node) >= 0) {
+        s->node_id = node;
+        s->has_node = true;
+        pthread_cond_broadcast(&s->cv);
+    }
+    return 0;
+}
+
+static int on_closed(sd_bus_message *m, void *ud, sd_bus_error *err) {
+    (void)m; (void)err;
+    tr_mutter_session_t *s = (tr_mutter_session_t *)ud;
+    atomic_store(&s->closed, true);
+    pthread_cond_broadcast(&s->cv);
+    return 0;
+}
+
+static int on_selection_owner_changed(sd_bus_message *m, void *ud, sd_bus_error *err) {
+    (void)err;
+    tr_mutter_session_t *s = (tr_mutter_session_t *)ud;
+    bool is_owner = false;
+    read_mime_types_dict(m, s->clip_owner_mimes, sizeof(s->clip_owner_mimes), &is_owner);
+    s->clip_we_own = is_owner;
+    return 0;
+}
+
+static void write_all_close(int fd, const uint8_t *d, size_t n) {
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    while (n > 0) {
+        ssize_t w = write(fd, d, n);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        d += w;
+        n -= (size_t)w;
+    }
+    close(fd);
+}
+
+static int on_selection_transfer(sd_bus_message *m, void *ud, sd_bus_error *err) {
+    (void)err;
+    tr_mutter_session_t *s = (tr_mutter_session_t *)ud;
+    const char *mime = NULL;
+    uint32_t serial = 0;
+    if (sd_bus_message_read(m, "su", &mime, &serial) < 0) return 0;
+
+    bool ok = false;
+    sd_bus_message *reply = NULL;
+    if (s->clip_offer && sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE,
+                                            "SelectionWrite", NULL, &reply, "u", serial) >= 0) {
+        int fd = -1;
+        if (sd_bus_message_read(reply, "h", &fd) >= 0 && fd >= 0) {
+            int own = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+            if (own >= 0) {
+                write_all_close(own, s->clip_offer, s->clip_offer_len);
+                ok = true;
+            }
+        }
+        sd_bus_message_unref(reply);
+    }
+    sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "SelectionWriteDone",
+                       NULL, NULL, "ub", serial, ok ? 1 : 0);
+    return 0;
+}
+
+static void *dispatch_main(void *arg) {
+    tr_mutter_session_t *s = (tr_mutter_session_t *)arg;
+    for (;;) {
+        struct pollfd fds[2];
+        fds[0].fd = sd_bus_get_fd(s->bus);
+        fds[0].events = POLLIN;
+        fds[1].fd = s->stop_fd;
+        fds[1].events = POLLIN;
+        int pr = poll(fds, 2, 250);
+        if (pr < 0 && errno != EINTR) break;
+        if (fds[1].revents & POLLIN) break;
+        pthread_mutex_lock(&s->mu);
+        int r;
+        do {
+            r = sd_bus_process(s->bus, NULL);
+        } while (r > 0);
+        if (r < 0) {
+            atomic_store(&s->closed, true);
+            pthread_cond_broadcast(&s->cv);
+        }
+        pthread_mutex_unlock(&s->mu);
+        if (r < 0) break;
+    }
+    return NULL;
+}
+
+/* ---------------- session lifecycle ---------------- */
+
+static void session_free(tr_mutter_session_t *s) {
+    if (s->thread_started) {
+        uint64_t one = 1;
+        ssize_t ign = write(s->stop_fd, &one, sizeof(one));
+        (void)ign;
+        pthread_join(s->thread, NULL);
+    }
+    if (s->bus) {
+        if (s->rd_path[0] && !atomic_load(&s->closed)) {
+            sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "Stop", NULL, NULL, "");
+        }
+        sd_bus_slot_unref(s->slot_stream_added);
+        sd_bus_slot_unref(s->slot_closed);
+        sd_bus_slot_unref(s->slot_sel_transfer);
+        sd_bus_slot_unref(s->slot_sel_owner);
+        sd_bus_flush_close_unref(s->bus);
+    }
+    if (s->stop_fd >= 0) close(s->stop_fd);
+    free(s->clip_offer);
+    pthread_cond_destroy(&s->cv);
+    pthread_mutex_destroy(&s->mu);
+    free(s);
+}
+
+void tr_mutter_session_ref(tr_mutter_session_t *s) {
+    if (s) atomic_fetch_add(&s->refs, 1);
+}
+
+void tr_mutter_session_unref(tr_mutter_session_t *s) {
+    if (s && atomic_fetch_sub(&s->refs, 1) == 1) session_free(s);
+}
+
+static int read_stream_params(tr_mutter_session_t *s) {
+    sd_bus_message *reply = NULL;
+    int r = sd_bus_get_property(s->bus, SC_BUS, s->stream_path, SCST_IFACE,
+                                "Parameters", NULL, &reply, "a{sv}");
+    if (r < 0) return r;
+    if (sd_bus_message_enter_container(reply, 'a', "{sv}") >= 0) {
+        while (sd_bus_message_enter_container(reply, 'e', "sv") > 0) {
+            const char *key = NULL;
+            sd_bus_message_read(reply, "s", &key);
+            if (key && strcmp(key, "size") == 0 &&
+                sd_bus_message_enter_container(reply, 'v', "(ii)") > 0) {
+                int w = 0, h = 0;
+                if (sd_bus_message_read(reply, "(ii)", &w, &h) >= 0) {
+                    s->stream_w = w;
+                    s->stream_h = h;
+                }
+                sd_bus_message_exit_container(reply);
+            } else {
+                sd_bus_message_skip(reply, "v");
+            }
+            sd_bus_message_exit_container(reply);
+        }
+        sd_bus_message_exit_container(reply);
+    }
+    sd_bus_message_unref(reply);
+    return 0;
+}
+
+static tr_mutter_session_t *session_open_impl(const char *connector, int cursor_mode, bool screencast) {
+    tr_mutter_session_t *s = (tr_mutter_session_t *)calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    atomic_init(&s->refs, 1);
+    atomic_init(&s->closed, false);
+    pthread_mutex_init(&s->mu, NULL);
+    pthread_cond_init(&s->cv, NULL);
+    s->stop_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message *reply = NULL, *msg = NULL;
+    const char *path = NULL, *sid = NULL;
+    int r = sd_bus_open_user(&s->bus);
+    if (r < 0 || s->stop_fd < 0) goto fail;
+    sd_bus_set_description(s->bus, "tailremote-mutter");
+
+    r = sd_bus_call_method(s->bus, RD_BUS, RD_PATH, RD_IFACE, "CreateSession", &err, &reply, "");
+    if (r < 0) goto fail;
+    if (sd_bus_message_read(reply, "o", &path) < 0) goto fail;
+    snprintf(s->rd_path, sizeof(s->rd_path), "%s", path);
+    reply = sd_bus_message_unref(reply);
+
+    sd_bus_match_signal(s->bus, &s->slot_closed, RD_BUS, s->rd_path, RDS_IFACE, "Closed", on_closed, s);
+    sd_bus_match_signal(s->bus, &s->slot_sel_transfer, RD_BUS, s->rd_path, RDS_IFACE,
+                        "SelectionTransfer", on_selection_transfer, s);
+    sd_bus_match_signal(s->bus, &s->slot_sel_owner, RD_BUS, s->rd_path, RDS_IFACE,
+                        "SelectionOwnerChanged", on_selection_owner_changed, s);
+
+    if (screencast) {
+        r = sd_bus_get_property_string(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "SessionId", &err, (char **)&sid);
+        if (r < 0) goto fail;
+
+        r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, SC_PATH, SC_IFACE, "CreateSession");
+        if (r >= 0) r = append_dict_begin(msg);
+        if (r >= 0) r = append_kv_s(msg, "remote-desktop-session-id", sid);
+        if (r >= 0) r = append_kv_b(msg, "disable-animations", 1);
+        if (r >= 0) r = append_dict_end(msg);
+        free((char *)sid);
+        sid = NULL;
+        if (r < 0) goto fail;
+        r = sd_bus_call(s->bus, msg, 0, &err, &reply);
+        msg = sd_bus_message_unref(msg);
+        if (r < 0) goto fail;
+        if (sd_bus_message_read(reply, "o", &path) < 0) goto fail;
+        snprintf(s->sc_path, sizeof(s->sc_path), "%s", path);
+        reply = sd_bus_message_unref(reply);
+
+        if (connector && connector[0]) {
+            r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordMonitor");
+            if (r >= 0) r = sd_bus_message_append(msg, "s", connector);
+            snprintf(s->connector, sizeof(s->connector), "%s", connector);
+        } else {
+            r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordVirtual");
+        }
+        if (r >= 0) r = append_dict_begin(msg);
+        if (r >= 0) r = append_kv_u(msg, "cursor-mode", (uint32_t)cursor_mode);
+        if (r >= 0) r = append_kv_b(msg, "is-recording", 0);
+        if (r >= 0) r = append_dict_end(msg);
+        if (r < 0) goto fail;
+        r = sd_bus_call(s->bus, msg, 0, &err, &reply);
+        msg = sd_bus_message_unref(msg);
+        if (r < 0) goto fail;
+        if (sd_bus_message_read(reply, "o", &path) < 0) goto fail;
+        snprintf(s->stream_path, sizeof(s->stream_path), "%s", path);
+        reply = sd_bus_message_unref(reply);
+
+        r = sd_bus_match_signal(s->bus, &s->slot_stream_added, SC_BUS, s->stream_path, SCST_IFACE,
+                                "PipeWireStreamAdded", on_stream_added, s);
+        if (r < 0) goto fail;
+    }
+
+    r = sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "Start", &err, NULL, "");
+    if (r < 0) goto fail;
+
+    if (pthread_create(&s->thread, NULL, dispatch_main, s) != 0) goto fail;
+    s->thread_started = true;
+
+    if (screencast) {
+        pthread_mutex_lock(&s->mu);
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 5;
+        while (!s->has_node && !atomic_load(&s->closed)) {
+            if (pthread_cond_timedwait(&s->cv, &s->mu, &ts) == ETIMEDOUT) break;
+        }
+        bool ok = s->has_node;
+        if (ok) read_stream_params(s);
+        pthread_mutex_unlock(&s->mu);
+        if (!ok) {
+            fprintf(stderr, "[tailremote] mutter: no PipeWire stream for %s\n",
+                    connector && connector[0] ? connector : "virtual monitor");
+            goto fail_nolog;
+        }
+    }
+    return s;
+
+fail:
+    fprintf(stderr, "[tailremote] mutter: session setup failed: %s\n",
+            err.message ? err.message : strerror(-r));
+fail_nolog:
+    sd_bus_error_free(&err);
+    sd_bus_message_unref(reply);
+    sd_bus_message_unref(msg);
+    free((char *)sid);
+    session_free(s);
+    return NULL;
+}
+
+tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mode) {
+    return session_open_impl(connector, cursor_mode, true);
+}
+
+uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { return s ? s->node_id : 0; }
+bool tr_mutter_session_closed(tr_mutter_session_t *s) { return !s || atomic_load(&s->closed); }
+
+void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) {
+    int ww = 0, hh = 0;
+    if (s) {
+        pthread_mutex_lock(&s->mu);
+        if (s->stream_w <= 0 && s->stream_path[0]) read_stream_params(s);
+        ww = s->stream_w;
+        hh = s->stream_h;
+        pthread_mutex_unlock(&s->mu);
+    }
+    if (w) *w = ww;
+    if (h) *h = hh;
+}
+
+bool tr_mutter_session_connector(tr_mutter_session_t *s, char *out, size_t cap) {
+    if (!s || !s->connector[0]) return false;
+    snprintf(out, cap, "%s", s->connector);
+    return true;
+}
+
+/* ---------------- input ---------------- */
+
+static int send_noreply(tr_mutter_session_t *s, const char *member, const char *sig, ...) {
+    if (!s || atomic_load(&s->closed)) return -1;
+    va_list ap;
+    sd_bus_message *m = NULL;
+    pthread_mutex_lock(&s->mu);
+    int r = sd_bus_message_new_method_call(s->bus, &m, RD_BUS, s->rd_path, RDS_IFACE, member);
+    if (r >= 0) {
+        va_start(ap, sig);
+        r = sd_bus_message_appendv(m, sig, ap);
+        va_end(ap);
+    }
+    if (r >= 0) r = sd_bus_message_set_expect_reply(m, 0);
+    if (r >= 0) r = sd_bus_send(s->bus, m, NULL);
+    if (r >= 0) sd_bus_flush(s->bus);
+    pthread_mutex_unlock(&s->mu);
+    sd_bus_message_unref(m);
+    return r < 0 ? -1 : 0;
+}
+
+int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) {
+    if (!s || !s->stream_path[0]) return -1;
+    return send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, x, y);
+}
+int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t btn, bool pressed) {
+    return send_noreply(s, "NotifyPointerButton", "ib", btn, pressed ? 1 : 0);
+}
+int tr_mutter_pointer_axis(tr_mutter_session_t *s, double dx, double dy, uint32_t flags) {
+    return send_noreply(s, "NotifyPointerAxis", "ddu", dx, dy, flags);
+}
+int tr_mutter_pointer_axis_discrete(tr_mutter_session_t *s, uint32_t axis, int32_t steps) {
+    return send_noreply(s, "NotifyPointerAxisDiscrete", "ui", axis, steps);
+}
+int tr_mutter_key_keycode(tr_mutter_session_t *s, uint32_t keycode, bool pressed) {
+    return send_noreply(s, "NotifyKeyboardKeycode", "ub", keycode, pressed ? 1 : 0);
+}
+int tr_mutter_key_keysym(tr_mutter_session_t *s, uint32_t keysym, bool pressed) {
+    return send_noreply(s, "NotifyKeyboardKeysym", "ub", keysym, pressed ? 1 : 0);
+}
+
+/* ---------------- clipboard ---------------- */
+
+int tr_mutter_clipboard_enable(tr_mutter_session_t *s) {
+    if (!s || atomic_load(&s->closed)) return -1;
+    pthread_mutex_lock(&s->mu);
+    int r = 0;
+    if (!s->clip_enabled) {
+        sd_bus_message *m = NULL;
+        r = sd_bus_message_new_method_call(s->bus, &m, RD_BUS, s->rd_path, RDS_IFACE, "EnableClipboard");
+        if (r >= 0) r = append_dict_begin(m);
+        if (r >= 0) r = append_dict_end(m);
+        if (r >= 0) r = sd_bus_call(s->bus, m, 0, NULL, NULL);
+        sd_bus_message_unref(m);
+        if (r >= 0) s->clip_enabled = true;
+    }
+    pthread_mutex_unlock(&s->mu);
+    return r < 0 ? -1 : 0;
+}
+
+int tr_mutter_clipboard_read(tr_mutter_session_t *s, const char *mime, uint8_t **data, size_t *len) {
+    if (!s || !mime || !data || !len) return -1;
+    *data = NULL;
+    *len = 0;
+    if (tr_mutter_clipboard_enable(s) != 0) return -1;
+    int fd = -1;
+    pthread_mutex_lock(&s->mu);
+    if (s->clip_we_own && s->clip_offer) {
+        /* Mutter refuses SelectionRead while this session owns the selection. */
+        uint8_t *copy = (uint8_t *)malloc(s->clip_offer_len ? s->clip_offer_len : 1);
+        if (copy) memcpy(copy, s->clip_offer, s->clip_offer_len);
+        *data = copy;
+        *len = copy ? s->clip_offer_len : 0;
+        pthread_mutex_unlock(&s->mu);
+        return copy ? 0 : -1;
+    }
+    sd_bus_message *reply = NULL;
+    int r = sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "SelectionRead",
+                               NULL, &reply, "s", mime);
+    if (r >= 0) {
+        int bfd = -1;
+        if (sd_bus_message_read(reply, "h", &bfd) >= 0 && bfd >= 0) {
+            fd = fcntl(bfd, F_DUPFD_CLOEXEC, 3);
+        }
+        sd_bus_message_unref(reply);
+    }
+    pthread_mutex_unlock(&s->mu);
+    if (fd < 0) return -1;
+
+    /* Mutter fills the pipe from its main loop; read with a deadline. */
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    size_t cap = 4096, used = 0;
+    uint8_t *buf = (uint8_t *)malloc(cap);
+    int64_t deadline = mono_ms() + 3000;
+    int rc = -1;
+    while (buf) {
+        int64_t left = deadline - mono_ms();
+        if (left <= 0) break;
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        int pr = poll(&p, 1, (int)left);
+        if (pr < 0 && errno == EINTR) continue;
+        if (pr <= 0) break;
+        if (used == cap) {
+            if (cap >= TR_CLIP_MAX) break;
+            uint8_t *nb = (uint8_t *)realloc(buf, cap * 2);
+            if (!nb) break;
+            buf = nb;
+            cap *= 2;
+        }
+        ssize_t n = read(fd, buf + used, cap - used);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            break;
+        }
+        if (n == 0) {
+            rc = 0;
+            break;
+        }
+        used += (size_t)n;
+    }
+    close(fd);
+    if (rc != 0) {
+        free(buf);
+        return -1;
+    }
+    *data = buf;
+    *len = used;
+    return 0;
+}
+
+int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *mime, const uint8_t *data, size_t len) {
+    if (!s || !mime || (!data && len)) return -1;
+    if (len > TR_CLIP_MAX) return -1;
+    if (tr_mutter_clipboard_enable(s) != 0) return -1;
+    uint8_t *copy = (uint8_t *)malloc(len ? len : 1);
+    if (!copy) return -1;
+    if (len) memcpy(copy, data, len);
+
+    pthread_mutex_lock(&s->mu);
+    free(s->clip_offer);
+    s->clip_offer = copy;
+    s->clip_offer_len = len;
+    snprintf(s->clip_offer_mime, sizeof(s->clip_offer_mime), "%s", mime);
+
+    sd_bus_message *m = NULL;
+    int r = sd_bus_message_new_method_call(s->bus, &m, RD_BUS, s->rd_path, RDS_IFACE, "SetSelection");
+    if (r >= 0) r = append_dict_begin(m);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r >= 0) r = sd_bus_message_append(m, "s", "mime-types");
+    if (r >= 0) r = sd_bus_message_open_container(m, 'v', "as");
+    if (r >= 0) {
+        /* Offer common text aliases so every toolkit finds a match. */
+        if (strncmp(mime, "text/plain", 10) == 0) {
+            r = sd_bus_message_append(m, "as", 4, "text/plain;charset=utf-8", "text/plain",
+                                      "UTF8_STRING", "STRING");
+        } else {
+            r = sd_bus_message_append(m, "as", 1, mime);
+        }
+    }
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = append_dict_end(m);
+    if (r >= 0) r = sd_bus_call(s->bus, m, 0, NULL, NULL);
+    if (r >= 0) {
+        s->clip_we_own = true;
+        snprintf(s->clip_owner_mimes, sizeof(s->clip_owner_mimes), "%s", mime);
+    }
+    sd_bus_message_unref(m);
+    pthread_mutex_unlock(&s->mu);
+    return r < 0 ? -1 : 0;
+}
+
+int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *out, size_t cap) {
+    if (!s || !out || cap == 0) return -1;
+    if (tr_mutter_clipboard_enable(s) != 0) return -1;
+    /* Let the dispatch thread process a pending SelectionOwnerChanged. */
+    for (int i = 0; i < 10; i++) {
+        pthread_mutex_lock(&s->mu);
+        bool have = s->clip_owner_mimes[0] != '\0';
+        if (have) snprintf(out, cap, "%s", s->clip_owner_mimes);
+        pthread_mutex_unlock(&s->mu);
+        if (have) return 0;
+        usleep(20000);
+    }
+    out[0] = '\0';
+    return -1;
+}
+
+/* ---------------- registry ---------------- */
+
+#define TR_REG_MAX 32
+typedef struct {
+    char id[64];
+    tr_mutter_session_t *s;
+} reg_entry_t;
+static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
+static reg_entry_t g_reg[TR_REG_MAX];
+
+void tr_mutter_registry_put(const char *id, tr_mutter_session_t *s) {
+    if (!id || !s) return;
+    pthread_mutex_lock(&g_reg_mu);
+    for (int i = 0; i < TR_REG_MAX; i++) {
+        if (!g_reg[i].s) {
+            snprintf(g_reg[i].id, sizeof(g_reg[i].id), "%s", id);
+            tr_mutter_session_ref(s);
+            g_reg[i].s = s;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+}
+
+void tr_mutter_registry_drop(const char *id, tr_mutter_session_t *s) {
+    tr_mutter_session_t *victim = NULL;
+    pthread_mutex_lock(&g_reg_mu);
+    for (int i = 0; i < TR_REG_MAX; i++) {
+        if (g_reg[i].s == s && (!id || strcmp(g_reg[i].id, id) == 0)) {
+            victim = g_reg[i].s;
+            g_reg[i].s = NULL;
+            g_reg[i].id[0] = '\0';
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+    tr_mutter_session_unref(victim);
+}
+
+static tr_mutter_session_t *registry_find(const char *id) {
+    tr_mutter_session_t *found = NULL;
+    pthread_mutex_lock(&g_reg_mu);
+    for (int i = TR_REG_MAX - 1; i >= 0; i--) { /* newest first */
+        if (!g_reg[i].s || atomic_load(&g_reg[i].s->closed)) continue;
+        if (!id || strcmp(g_reg[i].id, id) == 0) {
+            found = g_reg[i].s;
+            tr_mutter_session_ref(found);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+    return found;
+}
+
+tr_mutter_session_t *tr_mutter_registry_get(const char *id) {
+    return id ? registry_find(id) : NULL;
+}
+
+tr_mutter_session_t *tr_mutter_registry_any(void) {
+    return registry_find(NULL);
+}
+
+/* ---------------- virtual monitors ---------------- */
+
+#define TR_VIRT_MAX 4
+typedef struct {
+    char                 name[64];
+    char                 connector[64];
+    int                  width, height, fps;
+    tr_mutter_session_t *sess;
+    tr_pw_video_t       *video;
+} virt_t;
+static pthread_mutex_t g_virt_mu = PTHREAD_MUTEX_INITIALIZER;
+static virt_t g_virt[TR_VIRT_MAX];
+
+static int list_connectors(char conns[][64], int max);
+
+static void virt_destroy_locked(virt_t *v) {
+    if (v->video) tr_pw_video_destroy(v->video);
+    if (v->sess) {
+        tr_mutter_registry_drop(v->name, v->sess);
+        tr_mutter_session_unref(v->sess);
+    }
+    memset(v, 0, sizeof(*v));
+}
+
+static virt_t *virt_find_locked(const char *name) {
+    for (int i = 0; i < TR_VIRT_MAX; i++) {
+        if (g_virt[i].sess && strcmp(g_virt[i].name, name) == 0) {
+            if (tr_mutter_session_closed(g_virt[i].sess) || tr_pw_video_failed(g_virt[i].video)) {
+                virt_destroy_locked(&g_virt[i]);
+                return NULL;
+            }
+            return &g_virt[i];
+        }
+    }
+    return NULL;
+}
+
+int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
+    if (!name || !name[0] || width < 64 || height < 64) return -1;
+    pthread_mutex_lock(&g_virt_mu);
+    virt_t *v = virt_find_locked(name);
+    if (v && v->width == width && v->height == height) {
+        pthread_mutex_unlock(&g_virt_mu);
+        return 0;
+    }
+    if (v) virt_destroy_locked(v); /* resize = recreate: Mutter sizes from negotiation */
+    v = NULL;
+    for (int i = 0; i < TR_VIRT_MAX; i++) {
+        if (!g_virt[i].sess) { v = &g_virt[i]; break; }
+    }
+    if (!v) {
+        pthread_mutex_unlock(&g_virt_mu);
+        return -1;
+    }
+
+    char before[16][64];
+    int nbefore = list_connectors(before, 16);
+
+    tr_mutter_session_t *s = tr_mutter_session_open(NULL, TR_MUTTER_CURSOR_EMBEDDED);
+    if (!s) {
+        pthread_mutex_unlock(&g_virt_mu);
+        return -1;
+    }
+    tr_pw_video_cfg_t cfg = {
+        .node_id = tr_mutter_session_node_id(s),
+        .pw_fd = -1,
+        .target_fps = fps > 0 ? fps : 60,
+        .fixed_width = width,
+        .fixed_height = height,
+    };
+    tr_pw_video_t *video = tr_pw_video_create(&cfg);
+    if (!video) {
+        tr_mutter_session_unref(s);
+        pthread_mutex_unlock(&g_virt_mu);
+        return -1;
+    }
+    snprintf(v->name, sizeof(v->name), "%s", name);
+    v->width = width;
+    v->height = height;
+    v->fps = cfg.target_fps;
+    v->sess = s;
+    v->video = video;
+
+    /* The monitor appears once the stream negotiated; find its connector. */
+    for (int tries = 0; tries < 40 && !v->connector[0]; tries++) {
+        usleep(50000);
+        char after[16][64];
+        int nafter = list_connectors(after, 16);
+        for (int a = 0; a < nafter && !v->connector[0]; a++) {
+            bool seen = false;
+            for (int b = 0; b < nbefore; b++) {
+                if (strcmp(after[a], before[b]) == 0) { seen = true; break; }
+            }
+            if (!seen) snprintf(v->connector, sizeof(v->connector), "%s", after[a]);
+        }
+    }
+    snprintf(s->connector, sizeof(s->connector), "%s", v->connector);
+    tr_mutter_registry_put(name, s);
+    pthread_mutex_unlock(&g_virt_mu);
+    if (!v->connector[0]) {
+        fprintf(stderr, "[tailremote] mutter: virtual monitor %s did not appear in DisplayConfig\n", name);
+    }
+    return 0;
+}
+
+int tr_mutter_virtual_remove(const char *name) {
+    if (!name) return -1;
+    pthread_mutex_lock(&g_virt_mu);
+    virt_t *v = virt_find_locked(name);
+    int rc = -1;
+    if (v) {
+        virt_destroy_locked(v);
+        rc = 0;
+    }
+    pthread_mutex_unlock(&g_virt_mu);
+    return rc;
+}
+
+int tr_mutter_virtual_set_sink(const char *name, tr_frame_cb cb, void *ud) {
+    pthread_mutex_lock(&g_virt_mu);
+    virt_t *v = name ? virt_find_locked(name) : NULL;
+    if (v) tr_pw_video_set_sink(v->video, cb, ud);
+    pthread_mutex_unlock(&g_virt_mu);
+    return v ? 0 : -1;
+}
+
+void tr_mutter_virtual_request_settle(const char *name) {
+    pthread_mutex_lock(&g_virt_mu);
+    virt_t *v = name ? virt_find_locked(name) : NULL;
+    if (v) tr_pw_video_request_settle(v->video);
+    pthread_mutex_unlock(&g_virt_mu);
+}
+
+bool tr_mutter_virtual_exists(const char *name) {
+    pthread_mutex_lock(&g_virt_mu);
+    bool ok = name && virt_find_locked(name) != NULL;
+    pthread_mutex_unlock(&g_virt_mu);
+    return ok;
+}
+
+bool tr_mutter_virtual_name_for_connector(const char *connector, char *out, size_t cap) {
+    if (!connector || !connector[0]) return false;
+    bool ok = false;
+    pthread_mutex_lock(&g_virt_mu);
+    for (int i = 0; i < TR_VIRT_MAX; i++) {
+        if (g_virt[i].sess && strcmp(g_virt[i].connector, connector) == 0) {
+            snprintf(out, cap, "%s", g_virt[i].name);
+            ok = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_virt_mu);
+    return ok;
+}
+
+/* ---------------- DisplayConfig ---------------- */
+
+typedef struct {
+    char   connector[64];
+    char   display_name[128];
+    int    width, height;
+    double refresh;
+} mon_info_t;
+
+/* GetCurrentState -> (u a((ssss)a(siiddada{sv})a{sv}) a(iiduba(ssss)a{sv}) a{sv}) */
+static int get_state(mon_info_t *mons, int max_mons, tr_display_t *out, int max_out, int *n_out) {
+    sd_bus *bus = NULL;
+    sd_bus_message *rep = NULL;
+    int nm = 0, nl = 0;
+    int r = sd_bus_open_user(&bus);
+    if (r < 0) return r;
+    r = sd_bus_call_method(bus, DC_BUS, DC_PATH, DC_IFACE, "GetCurrentState", NULL, &rep, "");
+    if (r < 0) goto out;
+
+    uint32_t serial;
+    sd_bus_message_read(rep, "u", &serial);
+    r = sd_bus_message_enter_container(rep, 'a', "((ssss)a(siiddada{sv})a{sv})");
+    if (r < 0) goto out;
+    while (sd_bus_message_enter_container(rep, 'r', "(ssss)a(siiddada{sv})a{sv}") > 0) {
+        const char *conn, *vendor, *product, *ser;
+        sd_bus_message_read(rep, "(ssss)", &conn, &vendor, &product, &ser);
+        mon_info_t mi;
+        memset(&mi, 0, sizeof(mi));
+        snprintf(mi.connector, sizeof(mi.connector), "%s", conn);
+        snprintf(mi.display_name, sizeof(mi.display_name), "%s", product);
+        sd_bus_message_enter_container(rep, 'a', "(siiddada{sv})");
+        while (sd_bus_message_enter_container(rep, 'r', "siiddada{sv}") > 0) {
+            const char *mode_id;
+            int32_t w, h;
+            double refresh, pscale;
+            sd_bus_message_read(rep, "siidd", &mode_id, &w, &h, &refresh, &pscale);
+            sd_bus_message_skip(rep, "ad");
+            bool current = false;
+            sd_bus_message_enter_container(rep, 'a', "{sv}");
+            while (sd_bus_message_enter_container(rep, 'e', "sv") > 0) {
+                const char *k;
+                sd_bus_message_read(rep, "s", &k);
+                if (strcmp(k, "is-current") == 0) {
+                    int b = 0;
+                    sd_bus_message_read(rep, "v", "b", &b);
+                    current = b != 0;
+                } else {
+                    sd_bus_message_skip(rep, "v");
+                }
+                sd_bus_message_exit_container(rep);
+            }
+            sd_bus_message_exit_container(rep);
+            if (current) {
+                mi.width = w;
+                mi.height = h;
+                mi.refresh = refresh;
+            }
+            sd_bus_message_exit_container(rep);
+        }
+        sd_bus_message_exit_container(rep);
+        sd_bus_message_enter_container(rep, 'a', "{sv}");
+        while (sd_bus_message_enter_container(rep, 'e', "sv") > 0) {
+            const char *k;
+            sd_bus_message_read(rep, "s", &k);
+            if (strcmp(k, "display-name") == 0) {
+                const char *dn;
+                if (sd_bus_message_read(rep, "v", "s", &dn) >= 0 && dn && dn[0]) {
+                    snprintf(mi.display_name, sizeof(mi.display_name), "%s", dn);
+                }
+            } else {
+                sd_bus_message_skip(rep, "v");
+            }
+            sd_bus_message_exit_container(rep);
+        }
+        sd_bus_message_exit_container(rep);
+        sd_bus_message_exit_container(rep);
+        if (nm < max_mons) mons[nm++] = mi;
+    }
+    sd_bus_message_exit_container(rep);
+
+    if (out) {
+        r = sd_bus_message_enter_container(rep, 'a', "(iiduba(ssss)a{sv})");
+        if (r < 0) goto out;
+        while (sd_bus_message_enter_container(rep, 'r', "iiduba(ssss)a{sv}") > 0) {
+            int32_t x, y;
+            double scale;
+            uint32_t transform;
+            int primary;
+            sd_bus_message_read(rep, "iidub", &x, &y, &scale, &transform, &primary);
+            sd_bus_message_enter_container(rep, 'a', "(ssss)");
+            const char *conn, *v2, *p2, *s2;
+            while (sd_bus_message_read(rep, "(ssss)", &conn, &v2, &p2, &s2) > 0) {
+                if (nl >= max_out) continue;
+                const mon_info_t *mi = NULL;
+                for (int i = 0; i < nm; i++) {
+                    if (strcmp(mons[i].connector, conn) == 0) { mi = &mons[i]; break; }
+                }
+                if (!mi || mi->width <= 0) continue;
+                tr_display_t *d = &out[nl];
+                memset(d, 0, sizeof(*d));
+                char vname[64];
+                if (tr_mutter_virtual_name_for_connector(conn, vname, sizeof(vname))) {
+                    snprintf(d->id, sizeof(d->id), "%s", vname);
+                    snprintf(d->name, sizeof(d->name), "TailRemote Virtual Display");
+                    d->headless = true;
+                } else {
+                    snprintf(d->id, sizeof(d->id), "%s", conn);
+                    snprintf(d->name, sizeof(d->name), "%s", mi->display_name[0] ? mi->display_name : conn);
+                    d->headless = false;
+                }
+                d->x = x;
+                d->y = y;
+                bool rotated = (transform & 1u) != 0;
+                d->width  = rotated ? mi->height : mi->width;
+                d->height = rotated ? mi->width : mi->height;
+                d->refresh_hz = (int32_t)(mi->refresh + 0.5);
+                d->scale = scale > 0 ? (float)scale : 1.0f;
+                d->primary = primary != 0;
+                nl++;
+            }
+            sd_bus_message_exit_container(rep);
+            sd_bus_message_skip(rep, "a{sv}");
+            sd_bus_message_exit_container(rep);
+        }
+        sd_bus_message_exit_container(rep);
+    }
+    r = 0;
+
+out:
+    sd_bus_message_unref(rep);
+    sd_bus_flush_close_unref(bus);
+    if (r < 0) return r;
+    if (n_out) *n_out = out ? nl : nm;
+    return 0;
+}
+
+static int list_connectors(char conns[][64], int max) {
+    mon_info_t mons[16];
+    int n = 0;
+    if (get_state(mons, 16, NULL, 0, &n) < 0) return 0;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) snprintf(conns[i], 64, "%s", mons[i].connector);
+    return n;
+}
+
+int tr_mutter_list_displays(tr_display_t *out, int max_out) {
+    if (!out || max_out <= 0) return -1;
+    mon_info_t mons[16];
+    int n = 0;
+    if (get_state(mons, 16, out, max_out, &n) < 0) return -1;
+    return n;
+}
+
+#endif /* TAILREMOTE_HAS_GNOME */
