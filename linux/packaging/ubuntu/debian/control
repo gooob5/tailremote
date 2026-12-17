@@ -28,10 +28,11 @@ Recommends: libopenh264-7 | libopenh264-8 | libopenh264,
             libcairo2, libpango-1.0-0, libpangocairo-1.0-0,
             libcurl4t64 | libcurl4,
             libnotify-bin,
-            pipewire
+            pipewire,
+            wl-clipboard,
+            xdg-desktop-portal
 Suggests: tailscale,
-          intel-media-va-driver-non-free | intel-media-va-driver | mesa-va-drivers,
-          wl-clipboard
+          intel-media-va-driver-non-free | intel-media-va-driver | mesa-va-drivers
 Description: low-latency remote desktop host for the browser (TailRemote)
  TailRemote streams your desktop to any modern browser over WebRTC with
  hardware H.264/HEVC encoding (VA-API on Intel/AMD, NVENC on NVIDIA) and a
@@ -42,4 +43,6 @@ Description: low-latency remote desktop host for the browser (TailRemote)
  and screen-cast D-Bus services for capture, input, clipboard and virtual
  displays, with PipeWire for video and audio. Other Xorg sessions (KDE Plasma
  X11, Xfce, MATE, ...) use MIT-SHM capture, XTEST input and the X11
- clipboard. A systemd user service starts it with the graphical session.
+ clipboard. KDE Plasma Wayland uses the xdg-desktop-portal RemoteDesktop and
+ ScreenCast portals. A systemd user service starts it with the graphical
+ session.

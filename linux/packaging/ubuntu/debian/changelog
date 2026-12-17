@@ -2,5 +2,10 @@ tailremote (2.2.0+ubuntu24.04) noble; urgency=medium
 
   * Ubuntu port: GNOME (Mutter) capture/input/clipboard/virtual displays,
     OpenH264 software fallback, systemd user service, Debian packaging.
+  * X11 desktop backend (KDE Plasma X11, Xfce, MATE, ...): MIT-SHM/XDamage
+    capture, XTEST input, RandR displays, ICCCM clipboard.
+  * KDE Plasma Wayland via the xdg-desktop-portal RemoteDesktop portal.
+  * Host-to-viewer clipboard sync and copied-file downloads.
+  * Uploads honour xdg-user-dirs (localised Downloads folder).
 
  -- TailRemote Ubuntu packaging <packaging@tailremote.invalid>  Thu, 17 Dec 2026 12:00:00 +0000
