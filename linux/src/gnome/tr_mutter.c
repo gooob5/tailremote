@@ -48,6 +48,7 @@ int tr_mutter_clipboard_read(tr_mutter_session_t *s, const char *m, uint8_t **d,
 int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *m, const uint8_t *d, size_t l) { (void)s; (void)m; (void)d; (void)l; return -1; }
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *o, size_t c) { (void)s; (void)o; (void)c; return -1; }
 bool tr_mutter_clipboard_owned(tr_mutter_session_t *s) { (void)s; return false; }
+uint64_t tr_mutter_clipboard_generation(tr_mutter_session_t *s) { (void)s; return 0; }
 void tr_mutter_registry_put(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
 void tr_mutter_registry_drop(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
 tr_mutter_session_t *tr_mutter_registry_get(const char *d) { (void)d; return NULL; }
@@ -103,6 +104,7 @@ struct tr_mutter_session {
     size_t          clip_offer_len;
     char            clip_owner_mimes[1024];
     bool            clip_we_own;
+    uint64_t        clip_gen;    /* SelectionOwnerChanged count */
 
     pthread_t       thread;
     bool            thread_started;
@@ -254,6 +256,7 @@ static int on_selection_owner_changed(sd_bus_message *m, void *ud, sd_bus_error 
     bool is_owner = false;
     read_mime_types_dict(m, s->clip_owner_mimes, sizeof(s->clip_owner_mimes), &is_owner);
     s->clip_we_own = is_owner;
+    s->clip_gen++;
     return 0;
 }
 
@@ -724,6 +727,14 @@ bool tr_mutter_clipboard_owned(tr_mutter_session_t *s) {
     bool own = s->clip_we_own;
     pthread_mutex_unlock(&s->mu);
     return own;
+}
+
+uint64_t tr_mutter_clipboard_generation(tr_mutter_session_t *s) {
+    if (!s || atomic_load(&s->closed)) return 0;
+    pthread_mutex_lock(&s->mu);
+    uint64_t g = s->clip_gen;
+    pthread_mutex_unlock(&s->mu);
+    return g;
 }
 
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *out, size_t cap) {

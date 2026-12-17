@@ -184,6 +184,8 @@ set(TR_LINUX_SOURCES
   src/gnome/tr_gnome_util.c
   src/tr_autostart.c
   src/tr_user_dirs.c
+  src/host/tr_clipwatch.c
+  src/host/tr_clipwatch_util.c
   src/x11/tr_x11.c
   src/x11/tr_x11_util.c
   src/x11/tr_clipboard_x11.c
@@ -409,6 +411,7 @@ if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
     src/tr_user_dirs.c
+    src/host/tr_clipwatch_util.c
     src/gnome/tr_gnome_util.c
     src/portal/tr_portal.c
     src/x11/tr_x11_util.c

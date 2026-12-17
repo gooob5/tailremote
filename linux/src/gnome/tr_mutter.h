@@ -76,6 +76,8 @@ int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *mime,
                               const uint8_t *data, size_t len);
 /* True while this session owns the selection (cleared by SelectionOwnerChanged). */
 bool tr_mutter_clipboard_owned(tr_mutter_session_t *s);
+/* Number of SelectionOwnerChanged signals seen (clipboard must be enabled). */
+uint64_t tr_mutter_clipboard_generation(tr_mutter_session_t *s);
 /* List mime types of the current selection owner (newline separated). */
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *out, size_t cap);
 

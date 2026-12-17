@@ -75,18 +75,31 @@ stop_host() {
   for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
   kill -9 "$pid" 2>/dev/null || true
 }
+# Restore the test session environment (the browser runs with the real
+# user bus, and scripts it runs inherit the browser's environment).
+for v in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY \
+         XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND XDG_DATA_DIRS; do
+  if [[ -n "${!v:-}" ]]; then printf 'export %s=%q\n' "$v" "${!v}"; else echo "unset $v"; fi
+done >"$WORK/session-env.sh"
 {
   echo '#!/usr/bin/env bash'
-  # Restore the test session environment (the browser runs with the real
-  # user bus, and this script inherits the browser's environment).
-  for v in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY \
-           XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND XDG_DATA_DIRS; do
-    if [[ -n "${!v:-}" ]]; then printf 'export %s=%q\n' "$v" "${!v}"; else echo "unset $v"; fi
-  done
+  printf 'source %q\n' "$WORK/session-env.sh"
   declare -f start_host stop_host
   echo 'stop_host; start_host'
 } >"$WORK/restart.sh"
 chmod +x "$WORK/restart.sh"
+# Puts stdin on the host desktop clipboard from inside the test session.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'source %q\n' "$WORK/session-env.sh"
+  if [[ "${TR_SESSION:-gnome}" == kde ]]; then
+    echo 'exec wl-copy >/dev/null 2>&1'
+  else
+    printf 'exec %q copy\n' "$BIN"
+  fi
+} >"$WORK/hostcopy.sh"
+chmod +x "$WORK/hostcopy.sh"
+export TR_HOST_COPY_CMD="$WORK/hostcopy.sh"
 export BIN ROOT HOSTLOG WORK
 export TR_RESTART_CMD="$WORK/restart.sh"
 export TR_RESULTS="$WORK/results.json"

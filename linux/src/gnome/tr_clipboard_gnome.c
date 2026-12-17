@@ -14,6 +14,7 @@
 #include "gnome/tr_clipboard_gnome.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,17 @@ int tr_clipboard_gnome_write(const char *mime, const uint8_t *data, size_t len) 
     int rc = tr_mutter_clipboard_write(s, mime && mime[0] ? mime : "text/plain;charset=utf-8", data, len);
     tr_mutter_session_unref(s);
     return rc;
+}
+
+bool tr_clipboard_gnome_change_generation(uint64_t *out) {
+    tr_mutter_session_t *s = clip_session();
+    if (!s) return false;
+    bool ok = tr_mutter_clipboard_enable(s) == 0;
+    /* Generation and session identity: a new session restarts the count, so
+     * fold the session pointer in to make that a change too. */
+    if (ok && out) *out = tr_mutter_clipboard_generation(s) ^ ((uint64_t)(uintptr_t)s << 20);
+    tr_mutter_session_unref(s);
+    return ok;
 }
 
 void tr_clipboard_gnome_shutdown(void) {

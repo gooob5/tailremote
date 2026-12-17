@@ -59,6 +59,9 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active);
 /* Rich clipboard via ext-data-control-v1 / zwlr-data-control-v1. Caller frees *data_out. */
 int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out);
 int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len);
+/* Cheap change detector: a counter that moves whenever the desktop clipboard
+ * owner changes. Returns false when the backend has none (poll content). */
+bool tr_clipboard_change_generation(uint64_t *out);
 
 /* Dynamic drag-drop target probe (Phase 2) via hyprctl clients + /proc/<pid>/cwd. */
 int tr_drop_target_probe(double norm_x, double norm_y, const char *display_id,

@@ -202,6 +202,17 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     return rc;
 }
 
+bool tr_clipboard_change_generation(uint64_t *out) {
+#ifdef TAILREMOTE_HAS_GNOME
+    if (tr_desktop_backend() == TR_DESKTOP_GNOME) return tr_clipboard_gnome_change_generation(out);
+#endif
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_desktop_backend() == TR_DESKTOP_X11) return tr_clipboard_x11_change_generation(out);
+#endif
+    (void)out;
+    return false;
+}
+
 int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
     if (!data && len > 0) {
         return -1;

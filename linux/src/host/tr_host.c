@@ -1,3 +1,4 @@
+#include "host/tr_clipwatch.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 
@@ -618,6 +619,7 @@ int tr_host_start(tr_host_t *host) {
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
     }
+    tr_clipwatch_start(host);
 
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
@@ -631,6 +633,7 @@ void tr_host_stop(tr_host_t *host) {
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     pthread_mutex_unlock(&host->mu);
+    tr_clipwatch_stop();
     if (host->reaper_started) {
         pthread_mutex_lock(&host->reaper_mu);
         host->reaper_stop = true;

@@ -26,6 +26,7 @@
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/extensions/Xfixes.h>
 
 #include "gnome/tr_clipboard_gnome.h" /* tr_clipboard_pick_mime */
 #include "x11/tr_x11.h"
@@ -56,6 +57,8 @@ static struct {
     bool own;          /* we are the selection owner */
     bool want_own;     /* pending request for the thread */
     unsigned gen, done_gen;
+    int xfixes_event;  /* XFixes event base, -1 if unavailable */
+    uint64_t change_gen; /* CLIPBOARD owner changes seen (any client) */
     xfer_t xfers[MAX_XFERS];
     size_t chunk;
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake = { -1, -1 } };
@@ -172,6 +175,7 @@ static void *owner_main(void *arg) {
             if (ev.type == SelectionRequest) handle_request(&ev.xselectionrequest);
             else if (ev.type == SelectionClear && ev.xselectionclear.window == g.win) g.own = false;
             else if (ev.type == PropertyNotify) handle_property(&ev.xproperty);
+            else if (g.xfixes_event >= 0 && ev.type == g.xfixes_event + XFixesSelectionNotify) g.change_gen++;
         }
         XFlush(g.dpy);
         pthread_mutex_unlock(&g.mu);
@@ -198,6 +202,15 @@ static bool start_owner_locked(void) {
     g.UTF8 = XInternAtom(g.dpy, "UTF8_STRING", False);
     g.TEXT = XInternAtom(g.dpy, "TEXT", False);
     g.MULTIPLE = XInternAtom(g.dpy, "MULTIPLE", False);
+    int fx_ev = 0, fx_err = 0;
+    g.xfixes_event = -1;
+    if (XFixesQueryExtension(g.dpy, &fx_ev, &fx_err)) {
+        g.xfixes_event = fx_ev;
+        XFixesSelectSelectionInput(g.dpy, g.win, g.CLIPBOARD,
+                                   XFixesSetSelectionOwnerNotifyMask |
+                                   XFixesSelectionWindowDestroyNotifyMask |
+                                   XFixesSelectionClientCloseNotifyMask);
+    }
     long maxreq = XExtendedMaxRequestSize(g.dpy);
     if (maxreq <= 0) maxreq = XMaxRequestSize(g.dpy);
     g.chunk = (size_t)maxreq * 4 / 2;
@@ -378,6 +391,14 @@ int tr_clipboard_x11_read(char *mime_out, size_t mime_cap, uint8_t **data_out, s
     return rc;
 }
 
+bool tr_clipboard_x11_change_generation(uint64_t *out) {
+    pthread_mutex_lock(&g.mu);
+    bool ok = start_owner_locked() && g.xfixes_event >= 0;
+    if (ok && out) *out = g.change_gen;
+    pthread_mutex_unlock(&g.mu);
+    return ok;
+}
+
 bool tr_clipboard_x11_owned(void) {
     pthread_mutex_lock(&g.mu);
     bool own = g.running && g.own;
@@ -412,5 +433,6 @@ int tr_clipboard_x11_read(char *m, size_t c, uint8_t **d, size_t *l) { (void)m; 
 int tr_clipboard_x11_write(const char *m, const uint8_t *d, size_t l) { (void)m; (void)d; (void)l; return -1; }
 void tr_clipboard_x11_shutdown(void) {}
 bool tr_clipboard_x11_owned(void) { return false; }
+bool tr_clipboard_x11_change_generation(uint64_t *out) { (void)out; return false; }
 
 #endif

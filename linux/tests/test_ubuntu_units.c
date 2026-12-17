@@ -18,6 +18,7 @@
 #include "x11/tr_x11.h"
 #include "portal/tr_portal.h"
 #include "tr_user_dirs.h"
+#include "host/tr_clipwatch.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -130,6 +131,41 @@ static void test_user_dirs(void) {
     CHECK(!tr_user_dirs_parse(f, "XDG_DOWNLOAD_DIR", "/home/u", out, 10));         /* truncation */
     CHECK(!tr_user_dirs_parse(NULL, "XDG_DOWNLOAD_DIR", "/home/u", out, sizeof(out)));
     CHECK(!tr_user_dirs_parse("XDG_DOWNLOAD_DIR=\"$HOME/x", "XDG_DOWNLOAD_DIR", "/home/u", out, sizeof(out)));
+}
+
+static void test_clipwatch(void) {
+    const uint8_t t[] = "héllo";
+    CHECK(tr_clipwatch_classify("text/plain;charset=utf-8", t, sizeof(t) - 1) == TR_CLIPMSG_TEXT_INLINE);
+    CHECK(tr_clipwatch_classify("UTF8_STRING", t, sizeof(t) - 1) == TR_CLIPMSG_TEXT_INLINE);
+    CHECK(tr_clipwatch_classify("", t, sizeof(t) - 1) == TR_CLIPMSG_TEXT_INLINE);
+    CHECK(tr_clipwatch_classify("text/plain", t, 0) == TR_CLIPMSG_NONE);           /* empty */
+    CHECK(tr_clipwatch_classify("text/plain", NULL, 0) == TR_CLIPMSG_NONE);
+    const uint8_t bad[] = { 'a', 0xC3 };                                             /* truncated UTF-8 */
+    CHECK(tr_clipwatch_classify("text/plain", bad, sizeof(bad)) == TR_CLIPMSG_NONE);
+    const uint8_t sur[] = { 0xED, 0xA0, 0x80 };                                      /* surrogate */
+    CHECK(tr_clipwatch_classify("text/plain", sur, sizeof(sur)) == TR_CLIPMSG_NONE);
+    const uint8_t ovl[] = { 0xC0, 0xAF };                                            /* overlong */
+    CHECK(tr_clipwatch_classify("text/plain", ovl, sizeof(ovl)) == TR_CLIPMSG_NONE);
+    const uint8_t nul[] = { 'a', 0, 'b' };
+    CHECK(tr_clipwatch_classify("text/plain", nul, sizeof(nul)) == TR_CLIPMSG_NONE);
+    const uint8_t emoji[] = { 0xF0, 0x9F, 0x98, 0x80 };
+    CHECK(tr_clipwatch_classify("text/plain", emoji, sizeof(emoji)) == TR_CLIPMSG_TEXT_INLINE);
+    CHECK(tr_clipwatch_classify("image/png", t, 3) == TR_CLIPMSG_RICH);
+    CHECK(tr_clipwatch_classify("text/uri-list", t, 3) == TR_CLIPMSG_RICH);
+    CHECK(tr_clipwatch_classify("text/html", t, 3) == TR_CLIPMSG_RICH);
+    CHECK(tr_clipwatch_classify("image/png", NULL, 0) == TR_CLIPMSG_NONE);
+    size_t big = TR_CLIPWATCH_INLINE_MAX + 1;
+    uint8_t *b = malloc(TR_CLIPWATCH_TEXT_MAX + 1);
+    memset(b, 'x', TR_CLIPWATCH_TEXT_MAX + 1);
+    CHECK(tr_clipwatch_classify("text/plain", b, TR_CLIPWATCH_INLINE_MAX) == TR_CLIPMSG_TEXT_INLINE);
+    CHECK(tr_clipwatch_classify("text/plain", b, big) == TR_CLIPMSG_TEXT_FETCH);
+    CHECK(tr_clipwatch_classify("text/plain", b, TR_CLIPWATCH_TEXT_MAX) == TR_CLIPMSG_TEXT_FETCH);
+    CHECK(tr_clipwatch_classify("text/plain", b, TR_CLIPWATCH_TEXT_MAX + 1) == TR_CLIPMSG_NONE);
+    free(b);
+    CHECK(tr_clipwatch_hash("text/plain", t, 3) == tr_clipwatch_hash("text/plain", t, 3));
+    CHECK(tr_clipwatch_hash("text/plain", t, 3) != tr_clipwatch_hash("text/plain", t, 4));
+    CHECK(tr_clipwatch_hash("text/plain", t, 3) != tr_clipwatch_hash("image/png", t, 3));
+    CHECK(tr_clipwatch_hash("ab", NULL, 0) != tr_clipwatch_hash("a", (const uint8_t *)"b", 1));
 }
 
 static void test_portal_helpers(void) {
@@ -338,6 +374,7 @@ int main(void) {
     test_desktop_decide();
     test_portal_helpers();
     test_user_dirs();
+    test_clipwatch();
     test_keysym();
     test_utf8();
     test_pick_mime();

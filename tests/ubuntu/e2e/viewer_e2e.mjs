@@ -96,6 +96,16 @@ await ctx.addInitScript(() => {
   };
   window.RTCPeerConnection.prototype = Orig.prototype;
   Object.setPrototypeOf(window.RTCPeerConnection, Orig);
+  // Record host -> viewer data-channel messages (clipboard push etc.).
+  window.__trDcMsgs = [];
+  const origCreate = Orig.prototype.createDataChannel;
+  Orig.prototype.createDataChannel = function (...a) {
+    const dc = origCreate.apply(this, a);
+    dc.addEventListener('message', (e) => {
+      try { if (typeof e.data === 'string') window.__trDcMsgs.push(JSON.parse(e.data)); } catch {}
+    });
+    return dc;
+  };
 });
 const page = await ctx.newPage();
 const consoleErrors = [];
@@ -214,6 +224,22 @@ check(w.status === 200, 'POST /api/clipboard', String(w.status));
 await sleep(300);
 const r = await api(page, '/api/clipboard');
 check(r.json?.text === clipText, 'GET /api/clipboard round trip', JSON.stringify(r.json));
+
+// Host -> viewer: a copy made on the host desktop is pushed to the viewer.
+if (process.env.TR_HOST_COPY_CMD) {
+  const dcMsgs = () => page.evaluate(() => window.__trDcMsgs.filter((m) => /^clipboard/.test(m.type)));
+  const hostCopy = (text) => execSync(process.env.TR_HOST_COPY_CMD, { input: text, timeout: 10000 });
+  const pushText = 'copied on host ✓ ' + Date.now();
+  hostCopy(pushText);
+  const got = await waitFor(async () => (await dcMsgs()).find((m) => m.type === 'clipboard-text' && m.text === pushText), 5000);
+  check(got, 'host copy pushed to viewer (clipboard-text)', JSON.stringify((await dcMsgs()).slice(-2)).slice(0, 200));
+  const big = 'x'.repeat(100 * 1024);
+  hostCopy(big);
+  const gotBig = await waitFor(async () => (await dcMsgs()).find((m) => m.type === 'clipboard-text' && m.fetch === true), 5000);
+  check(gotBig, 'large host copy announced for fetch', '');
+  const rb = await api(page, '/api/clipboard');
+  check(rb.json?.text === big, 'viewer fetches large host clipboard', `${(rb.json?.text || '').length} chars`);
+}
 
 // ---- 4. file upload ----
 const fname = `tr-e2e-${Date.now()}.txt`;
