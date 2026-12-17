@@ -149,6 +149,7 @@ static void *watch_main(void *arg) {
             have_base = true;
         } else if (h != base_hash) {
             base_hash = h;
+            if (len && tr_clipwatch_is_host_write(data, len)) { free(data); continue; }
             bool sent = strcmp(mime, "text/uri-list") == 0 && push_file(host, data, len);
             tr_clipmsg_kind_t k = sent ? TR_CLIPMSG_NONE : tr_clipwatch_classify(mime, data, len);
             if (k != TR_CLIPMSG_NONE) push(host, k, data, len);

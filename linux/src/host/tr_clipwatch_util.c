@@ -148,3 +148,27 @@ bool tr_clipwatch_lookup_download(const char *token, char *path, size_t path_cap
     return found && stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+
+#define TR_HOSTW_SLOTS 4
+static pthread_mutex_t g_hw_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_hw[TR_HOSTW_SLOTS];
+static bool g_hw_used[TR_HOSTW_SLOTS];
+static unsigned g_hw_next;
+
+void tr_clipwatch_note_host_write(const uint8_t *data, size_t len) {
+    uint64_t h = tr_clipwatch_hash("", data, len);
+    pthread_mutex_lock(&g_hw_mu);
+    unsigned i = g_hw_next++ % TR_HOSTW_SLOTS;
+    g_hw[i] = h;
+    g_hw_used[i] = true;
+    pthread_mutex_unlock(&g_hw_mu);
+}
+
+bool tr_clipwatch_is_host_write(const uint8_t *data, size_t len) {
+    uint64_t h = tr_clipwatch_hash("", data, len);
+    bool hit = false;
+    pthread_mutex_lock(&g_hw_mu);
+    for (int i = 0; i < TR_HOSTW_SLOTS; i++) hit |= g_hw_used[i] && g_hw[i] == h;
+    pthread_mutex_unlock(&g_hw_mu);
+    return hit;
+}

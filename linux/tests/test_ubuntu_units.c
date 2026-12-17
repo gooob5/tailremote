@@ -206,6 +206,16 @@ static void test_uri_list(void) {
     CHECK(!tr_clipwatch_lookup_download(tok[7], p, sizeof(p), name, sizeof(name)));  /* file gone */
 }
 
+static void test_host_write_echo(void) {
+    const uint8_t a[] = "pasted by viewer", b[] = "copied on host";
+    CHECK(!tr_clipwatch_is_host_write(a, sizeof(a) - 1));
+    tr_clipwatch_note_host_write(a, sizeof(a) - 1);
+    CHECK(tr_clipwatch_is_host_write(a, sizeof(a) - 1));
+    CHECK(!tr_clipwatch_is_host_write(b, sizeof(b) - 1));
+    for (int i = 0; i < 4; i++) tr_clipwatch_note_host_write((const uint8_t *)&i, sizeof(i));
+    CHECK(!tr_clipwatch_is_host_write(a, sizeof(a) - 1)); /* aged out of the ring */
+}
+
 static void test_portal_helpers(void) {
     char p[256];
     CHECK(tr_portal_request_path(":1.42", "tailremote1_7", p, sizeof(p)));
@@ -414,6 +424,7 @@ int main(void) {
     test_user_dirs();
     test_clipwatch();
     test_uri_list();
+    test_host_write_echo();
     test_keysym();
     test_utf8();
     test_pick_mime();

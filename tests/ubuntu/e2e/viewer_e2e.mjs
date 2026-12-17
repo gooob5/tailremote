@@ -311,6 +311,33 @@ if (process.env.TR_HOST_COPY_CMD) {
     check(bad === 404, 'unknown download token is refused', String(bad));
   }
   fs.rmSync(fdir, { recursive: true, force: true });
+
+  // The host's own writes are not echoed back: the viewer's paste above,
+  // and a file the viewer uploads to the host clipboard.
+  // (The watcher is running by now: it delivered the host copies above.)
+  const paste2 = 'pasted by viewer ' + Date.now();
+  const p2 = await api(page, '/api/clipboard', 'POST', { text: paste2 });
+  await sleep(2500);
+  check(p2.status === 200 && !(await dcMsgs()).some((m) => m.type === 'clipboard-text' && m.text === paste2),
+        "viewer's own paste is not echoed back", String(p2.status));
+  const nBefore = (await dcMsgs()).length;
+  const upc = await page.evaluate(async () => {
+    const r = await fetch('/api/files/upload', {
+      method: 'POST',
+      headers: { 'X-Filename': encodeURIComponent('to-clipboard.txt'), 'X-Destination': 'clipboard', 'X-Transfer-Id': 'e2ec' },
+      body: 'pasted file',
+    });
+    const j = await r.json().catch(() => null);
+    const c = await fetch('/api/clipboard', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: [j?.path || 'e2ec/to-clipboard.txt'] }),
+    });
+    return { up: r.status, clip: c.status };
+  });
+  await sleep(2500);
+  const echoed = (await dcMsgs()).slice(nBefore).filter((m) => m.type === 'clipboard-file');
+  check(upc.up === 200 && upc.clip === 200 && echoed.length === 0,
+        'upload to host clipboard is not offered back', JSON.stringify({ ...upc, echoed }));
 }
 
 // ---- 4. file upload ----

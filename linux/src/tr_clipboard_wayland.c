@@ -1,3 +1,4 @@
+#include "host/tr_clipwatch.h"
 #include "tr_desktop.h"
 #include "gnome/tr_clipboard_gnome.h"
 #include "x11/tr_clipboard_x11.h"
@@ -214,6 +215,7 @@ bool tr_clipboard_change_generation(uint64_t *out) {
 }
 
 int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
+    tr_clipwatch_note_host_write(data, len);
     if (!data && len > 0) {
         return -1;
     }

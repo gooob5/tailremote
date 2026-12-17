@@ -47,5 +47,11 @@ bool tr_clipwatch_register_download(const char *path, char *token_out, size_t ca
 bool tr_clipwatch_lookup_download(const char *token, char *path, size_t path_cap,
                                   char *name, size_t name_cap);
 
+/* Writes the host makes itself (viewer paste, upload to clipboard) are not
+ * echoed back: tr_clipboard_write records them, the watcher absorbs a change
+ * whose content matches one of the last few. */
+void tr_clipwatch_note_host_write(const uint8_t *data, size_t len);
+bool tr_clipwatch_is_host_write(const uint8_t *data, size_t len);
+
 void tr_clipwatch_start(tr_host_t *host);
 void tr_clipwatch_stop(void);
