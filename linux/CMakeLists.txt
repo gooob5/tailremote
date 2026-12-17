@@ -183,6 +183,7 @@ set(TR_LINUX_SOURCES
   src/tr_inhibit.c
   src/gnome/tr_gnome_util.c
   src/tr_autostart.c
+  src/tr_user_dirs.c
   src/x11/tr_x11.c
   src/x11/tr_x11_util.c
   src/x11/tr_clipboard_x11.c
@@ -407,6 +408,7 @@ endif()
 if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
+    src/tr_user_dirs.c
     src/gnome/tr_gnome_util.c
     src/portal/tr_portal.c
     src/x11/tr_x11_util.c
@@ -438,6 +440,13 @@ if(BUILD_TESTING)
     target_compile_options(test_openh264_roundtrip PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(test_openh264_roundtrip PRIVATE ${CMAKE_DL_LIBS} pthread m)
     add_test(NAME test_openh264_roundtrip COMMAND test_openh264_roundtrip)
+    # Benchmark (not registered with ctest): tests/ubuntu/perf docs.
+    add_executable(bench_openh264 tests/bench_openh264.c src/encoder/tr_encoder_openh264.c src/encoder/tr_sw_convert.c)
+    target_include_directories(bench_openh264 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src" "${OPENH264_INCLUDE_DIR}")
+    target_compile_definitions(bench_openh264 PRIVATE _GNU_SOURCE
+      TAILREMOTE_HAS_OPENH264=1 TAILREMOTE_OPENH264_SONAME="${TR_OPENH264_SONAME}")
+    target_link_libraries(bench_openh264 PRIVATE ${CMAKE_DL_LIBS} pthread m)
     set_tests_properties(test_openh264_roundtrip PROPERTIES LABELS "ubuntu;unit" SKIP_RETURN_CODE 77
       FAIL_REGULAR_EXPRESSION "\\[OpenH264\\][^\n]*Error")
   endif()

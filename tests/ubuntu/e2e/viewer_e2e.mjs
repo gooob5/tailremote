@@ -225,9 +225,10 @@ const up = await page.evaluate(async (fname) => {
   });
   return { status: r.status, json: await r.json().catch(() => null) };
 }, fname);
-const upPath = path.join(HOME, 'Downloads', up.json?.name || fname);
+const dlDir = process.env.TR_DOWNLOAD_DIR || path.join(HOME, 'Downloads');
+const upPath = path.join(dlDir, up.json?.name || fname);
 check(up.status === 200 && fs.existsSync(upPath) && fs.statSync(upPath).size === 22000,
-  'file upload lands in Downloads', `${up.status} ${upPath}`);
+  'file upload lands in the XDG download dir', `${up.status} ${upPath}`);
 const trav = await page.evaluate(async () => {
   const r = await fetch('/api/files/upload', {
     method: 'POST',

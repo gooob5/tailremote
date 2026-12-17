@@ -36,7 +36,10 @@ fi
 WORK="$(mktemp -d /tmp/tr-e2e.XXXXXX)"
 export HOME_SAVE="$HOME"
 export TR_HOME="$WORK/home"
-mkdir -p "$TR_HOME/Downloads" "$TR_HOME/Desktop" "$TR_HOME/.config"
+mkdir -p "$TR_HOME/Desktop" "$TR_HOME/.config"
+# Localized download folder via xdg-user-dirs, as on a French install.
+export TR_DOWNLOAD_DIR="$TR_HOME/Téléchargements"
+printf 'XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n' >"$TR_HOME/.config/user-dirs.dirs"
 export TR_ORACLE_LOG="$WORK/oracle.jsonl"
 export TR_TOKEN="e2etok"
 export TR_URL="http://127.0.0.1:7442"

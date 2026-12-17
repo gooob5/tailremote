@@ -33,7 +33,7 @@ UNIT="tr-kde-seat-$$"
 # Everything the inner command needs from the caller's environment.
 {
   echo '#!/usr/bin/env bash'
-  for v in PATH CHROME TR_SESSION TR_EXPECT_VIRTUAL TR_EXPECT_BACKEND TR_SHOTS TR_KDE_LOG TR_IN_SESSION TR_KDE_NO_PREAUTH; do
+  for v in PATH CHROME TR_SESSION TR_EXPECT_VIRTUAL TR_EXPECT_BACKEND TR_SHOTS TR_KDE_LOG TR_IN_SESSION TR_KDE_NO_PREAUTH TR_PERF_SHOT TR_PERF_SECONDS; do
     [[ -n "${!v:-}" ]] && printf 'export %s=%q\n' "$v" "${!v}"
   done
   echo 'for _ in $(seq 1 50); do [ "$(loginctl show-session "$XDG_SESSION_ID" -p Active --value)" = yes ] && break; sleep 0.2; done'

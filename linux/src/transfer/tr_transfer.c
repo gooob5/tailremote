@@ -1,5 +1,6 @@
 #include "tr_transfer_internal.h"
 #include "tailhttp/tailhttp.h"
+#include "tr_user_dirs.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -80,6 +81,11 @@ void tr_transfer_resolve_user_dir(const char *env_override, const char *subdir, 
         const char *v = getenv(env_override);
         if (v && v[0] == '/') {
             snprintf(out, cap, "%s", v);
+            mkdir(out, 0755);
+            return;
+        }
+        /* Desktop sessions keep these in user-dirs.dirs, not the environment. */
+        if (tr_user_dirs_lookup(env_override, out, cap)) {
             mkdir(out, 0755);
             return;
         }

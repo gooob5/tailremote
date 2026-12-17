@@ -69,7 +69,7 @@ static void print_help(void) {
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote copy [--type M]  Put stdin on the desktop clipboard (GNOME; wl-copy elsewhere)\n"
+        "  tailremote copy [--type M]  Put stdin on the desktop clipboard (GNOME, X11; wl-copy elsewhere)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"

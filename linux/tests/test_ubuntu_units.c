@@ -17,6 +17,7 @@
 #include "tr_autostart.h"
 #include "x11/tr_x11.h"
 #include "portal/tr_portal.h"
+#include "tr_user_dirs.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -98,6 +99,37 @@ static void test_desktop_decide(void) {
     /* Override. */
     e.gnome_built = true; e.portal_available = false; e.override = "Portal";
     CHECK(tr_desktop_decide(&e) == TR_DESKTOP_PORTAL);
+}
+
+static void test_user_dirs(void) {
+    const char *f =
+        "# This file is written by xdg-user-dirs-update\n"
+        "XDG_DESKTOP_DIR=\"$HOME/Bureau\"\n"
+        "XDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n"
+        "  XDG_MUSIC_DIR=\"/srv/music\"  \n"
+        "XDG_PUBLICSHARE_DIR=\"$HOME/\"\n"
+        "XDG_TEMPLATES_DIR=\"$HOME\"\n"
+        "XDG_VIDEOS_DIR=\"relative/path\"\n"
+        "XDG_PICTURES_DIR=\"$HOME/My \\\"Pics\\\"\"\n"
+        "XDG_DOCUMENTS_DIR=\"$HOME/../etc\"\n"
+        "#XDG_FOO_DIR=\"$HOME/x\"\n";
+    char out[256];
+    CHECK(tr_user_dirs_parse(f, "XDG_DOWNLOAD_DIR", "/home/u", out, sizeof(out)));
+    CHECK(strcmp(out, "/home/u/Téléchargements") == 0);
+    CHECK(tr_user_dirs_parse(f, "XDG_DESKTOP_DIR", "/home/u", out, sizeof(out)) && strcmp(out, "/home/u/Bureau") == 0);
+    CHECK(tr_user_dirs_parse(f, "XDG_MUSIC_DIR", "/home/u", out, sizeof(out)) && strcmp(out, "/srv/music") == 0);
+    CHECK(!tr_user_dirs_parse(f, "XDG_PUBLICSHARE_DIR", "/home/u", out, sizeof(out))); /* = $HOME: disabled */
+    CHECK(!tr_user_dirs_parse(f, "XDG_TEMPLATES_DIR", "/home/u", out, sizeof(out)));
+    CHECK(!tr_user_dirs_parse(f, "XDG_VIDEOS_DIR", "/home/u", out, sizeof(out)));
+    CHECK(tr_user_dirs_parse(f, "XDG_PICTURES_DIR", "/home/u", out, sizeof(out)) &&
+          strcmp(out, "/home/u/My \"Pics\"") == 0);
+    CHECK(!tr_user_dirs_parse(f, "XDG_DOCUMENTS_DIR", "/home/u", out, sizeof(out))); /* traversal */
+    CHECK(!tr_user_dirs_parse(f, "XDG_FOO_DIR", "/home/u", out, sizeof(out)));     /* commented */
+    CHECK(!tr_user_dirs_parse(f, "XDG_DOWNLOAD", "/home/u", out, sizeof(out)));    /* prefix only */
+    CHECK(!tr_user_dirs_parse(f, "XDG_DOWNLOAD_DIR", NULL, out, sizeof(out)));
+    CHECK(!tr_user_dirs_parse(f, "XDG_DOWNLOAD_DIR", "/home/u", out, 10));         /* truncation */
+    CHECK(!tr_user_dirs_parse(NULL, "XDG_DOWNLOAD_DIR", "/home/u", out, sizeof(out)));
+    CHECK(!tr_user_dirs_parse("XDG_DOWNLOAD_DIR=\"$HOME/x", "XDG_DOWNLOAD_DIR", "/home/u", out, sizeof(out)));
 }
 
 static void test_portal_helpers(void) {
@@ -305,6 +337,7 @@ int main(void) {
     test_x11_helpers();
     test_desktop_decide();
     test_portal_helpers();
+    test_user_dirs();
     test_keysym();
     test_utf8();
     test_pick_mime();
