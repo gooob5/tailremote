@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Full end-to-end run on Ubuntu inside a private headless GNOME session:
+#   input oracle (GTK) + `tailremote up --direct` + Chromium viewer (Playwright).
+#
+#   tests/ubuntu/e2e/run-e2e.sh /path/to/tailremote [playwright-dir]
+#
+# CHROME must point at a Chromium with H.264 (e.g. /snap/bin/chromium);
+# Playwright's bundled Chromium has no proprietary codecs.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+BIN="${1:?tailremote binary}"
+PWDIR="${2:-$HOME/pw}"
+export CHROME="${CHROME:-/snap/bin/chromium}"
+
+if [[ -z "${TR_IN_SESSION:-}" ]]; then
+  export TR_IN_SESSION=1
+  exec "$ROOT/tests/ubuntu/run-in-gnome-headless.sh" -- "$0" "$@"
+fi
+
+WORK="$(mktemp -d /tmp/tr-e2e.XXXXXX)"
+export HOME_SAVE="$HOME"
+export TR_HOME="$WORK/home"
+mkdir -p "$TR_HOME/Downloads" "$TR_HOME/Desktop" "$TR_HOME/.config"
+export TR_ORACLE_LOG="$WORK/oracle.jsonl"
+export TR_TOKEN="e2etok"
+export TR_URL="http://127.0.0.1:7442"
+HOSTLOG="$WORK/host.log"
+
+python3 "$HERE/input_oracle.py" "$TR_ORACLE_LOG" >>"$WORK/oracle.out" 2>&1 &
+ORACLE_PID=$!
+for _ in $(seq 1 50); do grep -q ready "$TR_ORACLE_LOG" 2>/dev/null && break; sleep 0.1; done
+
+start_host() {
+  HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_HOME/.config" \
+    TAILREMOTE_DEBUG_INPUT=1 "$BIN" up --direct --token "$TR_TOKEN" --no-serve --port 7442 --web-dir "$ROOT/web" >>"$HOSTLOG" 2>&1 &
+  echo $! >"$WORK/host.pid"
+  for _ in $(seq 1 50); do
+    curl -fs -o /dev/null -H "Cookie: tr_auth=$TR_TOKEN" "$TR_URL/api/status" && return 0
+    sleep 0.1
+  done
+  echo "host did not start" >&2; tail -30 "$HOSTLOG" >&2; return 1
+}
+stop_host() {
+  local pid; pid="$(cat "$WORK/host.pid")"
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
+  kill -9 "$pid" 2>/dev/null || true
+}
+{
+  echo '#!/usr/bin/env bash'
+  # Restore the test session environment (the browser runs with the real
+  # user bus, and this script inherits the browser's environment).
+  printf 'export DBUS_SESSION_BUS_ADDRESS=%q XDG_RUNTIME_DIR=%q WAYLAND_DISPLAY=%q XDG_CURRENT_DESKTOP=%q XDG_SESSION_TYPE=%q\n' \
+    "$DBUS_SESSION_BUS_ADDRESS" "$XDG_RUNTIME_DIR" "$WAYLAND_DISPLAY" "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
+  declare -f start_host stop_host
+  echo 'stop_host; start_host'
+} >"$WORK/restart.sh"
+chmod +x "$WORK/restart.sh"
+export BIN ROOT HOSTLOG WORK
+export TR_RESTART_CMD="$WORK/restart.sh"
+export TR_RESULTS="$WORK/results.json"
+
+start_host
+set +e
+cp "$HERE/viewer_e2e.mjs" "$PWDIR/.tr_viewer_e2e.mjs"
+# The browser runs outside the private session: snap confinement tracks apps
+# through the real user systemd/D-Bus, not the test session's private bus.
+(cd "$PWDIR" && HOME="$HOME_SAVE" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" node .tr_viewer_e2e.mjs)
+rc=$?
+set -e
+stop_host
+kill "$ORACLE_PID" 2>/dev/null || true
+echo "--- host log (tail) ---"
+tail -25 "$HOSTLOG"
+echo "artifacts: $WORK"
+exit $rc

@@ -3,6 +3,8 @@
 #include "host/tr_host.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
+#include "cmd_copy.h"
+#include "tr_desktop.h"
 #include "panel/tr_panel.h"
 #include "tr_tailscale.h"
 
@@ -711,6 +713,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "up") == 0) {
         return cmd_up(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "copy") == 0) {
+        return tr_cmd_copy(argc - 2, argv + 2);
     }
     fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
     print_help();

@@ -67,6 +67,10 @@ typedef struct {
 } dmabuf_buf_t;
 
 struct tr_capture {
+    /* Non-wlroots desktop backend (GNOME/X11); NULL = built-in Hyprland path. */
+    const struct tr_capture_alt_ops_s *alt_ops;
+    void        *alt;
+
     char         display_id[64];
     int          target_fps;
     tr_frame_cb  on_frame;

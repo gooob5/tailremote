@@ -5,6 +5,7 @@
 #include "tr_encoder.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 /* NVENC backend entrypoints (tr_encoder_nvenc.c) */
@@ -26,6 +27,15 @@ extern void tr_vaapi_destroy(void *ctx);
 extern bool tr_vaapi_supports_hevc(void);
 extern bool tr_vaapi_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t vendor_cap);
 #endif
+
+/* Software H.264 fallback (tr_encoder_openh264.c) */
+extern void *tr_openh264_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
+extern int tr_openh264_encode(void *ctx, const tr_frame_t *frame, bool force_idr);
+extern int tr_openh264_set_bitrate(void *ctx, uint32_t bitrate_bps);
+extern const char *tr_openh264_backend_name(const void *ctx);
+extern void tr_openh264_destroy(void *ctx);
+extern bool tr_openh264_supports_hevc(void);
+extern bool tr_openh264_available(void);
 
 typedef struct tr_encoder_ops {
     void *(*create)(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
@@ -56,12 +66,33 @@ static const tr_encoder_ops_t k_vaapi_ops = {
 };
 #endif
 
+static const tr_encoder_ops_t k_openh264_ops = {
+    .create        = tr_openh264_create,
+    .encode        = tr_openh264_encode,
+    .set_bitrate   = tr_openh264_set_bitrate,
+    .backend_name  = tr_openh264_backend_name,
+    .destroy       = tr_openh264_destroy,
+    .supports_hevc = tr_openh264_supports_hevc,
+};
+
+/* Hardware first; software H.264 last (TAILREMOTE_DISABLE_SOFTWARE_ENCODER=1 opts out). */
 static const tr_encoder_ops_t *const k_backends[] = {
     &k_nvenc_ops,
 #ifdef TAILREMOTE_HAS_VAAPI
     &k_vaapi_ops,
 #endif
+    &k_openh264_ops,
 };
+
+static bool software_allowed(void) {
+    const char *v = getenv("TAILREMOTE_DISABLE_SOFTWARE_ENCODER");
+    return !(v && v[0] && strcmp(v, "0") != 0);
+}
+
+static bool hardware_forbidden(void) {
+    const char *v = getenv("TAILREMOTE_FORCE_SOFTWARE_ENCODER");
+    return v && v[0] && strcmp(v, "0") != 0;
+}
 
 struct tr_encoder {
     const tr_encoder_ops_t *ops;
@@ -76,6 +107,9 @@ tr_encoder_t *tr_encoder_create(const tr_encoder_cfg_t *cfg,
 
     size_t count = sizeof(k_backends) / sizeof(k_backends[0]);
     for (size_t i = 0; i < count; i++) {
+        bool sw = k_backends[i] == &k_openh264_ops;
+        if (sw && !software_allowed()) continue;
+        if (!sw && hardware_forbidden()) continue;
         void *impl = k_backends[i]->create(cfg, on_pkt, userdata);
         if (impl) {
             tr_encoder_t *enc = (tr_encoder_t *)calloc(1, sizeof(*enc));
@@ -113,6 +147,9 @@ const char *tr_encoder_backend_name(const tr_encoder_t *enc) {
 }
 
 bool tr_encoder_supports_hevc(void) {
+    if (hardware_forbidden()) {
+        return false;
+    }
     size_t count = sizeof(k_backends) / sizeof(k_backends[0]);
     for (size_t i = 0; i < count; i++) {
         if (k_backends[i]->supports_hevc && k_backends[i]->supports_hevc()) {
@@ -129,16 +166,24 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
     memset(out, 0, sizeof(*out));
     out->backend = "none";
 
-    if (tr_nvenc_probe(&out->h264, &out->hevc)) {
-        out->backend = "nvenc";
-        return;
-    }
+    if (!hardware_forbidden()) {
+        if (tr_nvenc_probe(&out->h264, &out->hevc)) {
+            out->backend = "nvenc";
+            return;
+        }
 #ifdef TAILREMOTE_HAS_VAAPI
-    if (tr_vaapi_probe(&out->h264, &out->hevc, out->vendor, sizeof(out->vendor))) {
-        out->backend = "vaapi";
-        return;
-    }
+        if (tr_vaapi_probe(&out->h264, &out->hevc, out->vendor, sizeof(out->vendor))) {
+            out->backend = "vaapi";
+            return;
+        }
 #endif
+    }
+    if (software_allowed() && tr_openh264_available()) {
+        out->backend = "software";
+        out->h264 = true;
+        out->hevc = false;
+        snprintf(out->vendor, sizeof(out->vendor), "OpenH264");
+    }
 }
 
 void tr_encoder_destroy(tr_encoder_t *enc) {

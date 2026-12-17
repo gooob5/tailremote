@@ -56,8 +56,15 @@ typedef struct tr_input_output {
     char name[64];
 } tr_input_output_t;
 
+struct tr_input_gnome;
+struct tr_inhibit;
+
 struct tr_input {
     pthread_mutex_t lock;
+
+    /* GNOME backend (Mutter RemoteDesktop). When set, the Wayland fields are unused. */
+    struct tr_input_gnome *gnome;
+    struct tr_inhibit *inhibit;
 
     struct wl_display *display;
     struct wl_registry *registry;

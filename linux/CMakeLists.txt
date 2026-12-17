@@ -24,6 +24,28 @@ set(TR_HAS_GNOME OFF)
 if(TAILREMOTE_ENABLE_GNOME AND LIBSYSTEMD_FOUND AND PIPEWIRE_FOUND)
   set(TR_HAS_GNOME ON)
 endif()
+# Software H.264 fallback: compile against OpenH264 headers, dlopen at runtime.
+option(TAILREMOTE_ENABLE_OPENH264 "Build OpenH264 software encoder fallback" ON)
+set(TR_HAS_OPENH264 OFF)
+if(TAILREMOTE_ENABLE_OPENH264)
+  pkg_check_modules(OPENH264 QUIET openh264)
+  find_path(OPENH264_INCLUDE_DIR wels/codec_api.h HINTS ${OPENH264_INCLUDE_DIRS})
+  find_library(OPENH264_LIBRARY NAMES openh264 HINTS ${OPENH264_LIBRARY_DIRS})
+  if(OPENH264_INCLUDE_DIR AND OPENH264_LIBRARY)
+    set(TR_HAS_OPENH264 ON)
+    set(TR_OPENH264_SONAME "libopenh264.so.7")
+    find_program(TR_READELF NAMES readelf)
+    if(TR_READELF)
+      execute_process(COMMAND ${TR_READELF} -d ${OPENH264_LIBRARY}
+                      OUTPUT_VARIABLE _oh_dyn ERROR_QUIET)
+      string(REGEX MATCH "Library soname: \\[([^]]+)\\]" _oh_m "${_oh_dyn}")
+      if(CMAKE_MATCH_1)
+        set(TR_OPENH264_SONAME "${CMAKE_MATCH_1}")
+      endif()
+    endif()
+  endif()
+endif()
+message(STATUS "TailRemote: OpenH264 software encoder=${TR_HAS_OPENH264} ${TR_OPENH264_SONAME}")
 message(STATUS "TailRemote: PipeWire=${PIPEWIRE_FOUND} GNOME/portal backends=${TR_HAS_GNOME}")
 
 set(TR_WL_GENERATED_HDRS "")
@@ -128,6 +150,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
+  src/encoder/tr_encoder_openh264.c
+  src/encoder/tr_sw_convert.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
   src/input/tr_input_xkb.c
@@ -139,7 +163,12 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
   src/capture/tr_pw_video.c
+  src/capture/tr_capture_gnome.c
   src/gnome/tr_mutter.c
+  src/gnome/tr_clipboard_gnome.c
+  src/input/tr_input_gnome.c
+  src/tr_desktop.c
+  src/tr_inhibit.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
@@ -154,6 +183,7 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
+  src/cmd_copy.c
   ${TR_WL_GENERATED_SRCS}
   ${TR_WL_GENERATED_HDRS}
 )
@@ -197,6 +227,11 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(TR_HAS_OPENH264)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_OPENH264=1
+    TAILREMOTE_OPENH264_SONAME="${TR_OPENH264_SONAME}")
+  target_include_directories(tailremote PRIVATE "${OPENH264_INCLUDE_DIR}")
 endif()
 if(TR_HAS_GNOME)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_GNOME=1)

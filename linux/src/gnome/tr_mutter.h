@@ -45,6 +45,9 @@ int tr_mutter_list_displays(tr_display_t *out, int max_out);
  */
 tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mode);
 
+/* RemoteDesktop session without a screen cast: keyboard / clipboard only. */
+tr_mutter_session_t *tr_mutter_session_open_input_only(void);
+
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s);
 bool     tr_mutter_session_closed(tr_mutter_session_t *s);
 /* Stream logical size (for absolute pointer mapping). 0 if unknown. */
@@ -71,6 +74,8 @@ int tr_mutter_clipboard_read(tr_mutter_session_t *s, const char *mime,
 /* Offer data as the session's selection. Data is copied. */
 int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *mime,
                               const uint8_t *data, size_t len);
+/* True while this session owns the selection (cleared by SelectionOwnerChanged). */
+bool tr_mutter_clipboard_owned(tr_mutter_session_t *s);
 /* List mime types of the current selection owner (newline separated). */
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *out, size_t cap);
 

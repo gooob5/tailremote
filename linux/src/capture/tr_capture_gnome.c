@@ -1,0 +1,306 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+/*
+ * GNOME capture backend: Mutter ScreenCast stream -> PipeWire -> tr_frame_t.
+ *
+ * A supervisor thread owns the Mutter session. It (re)opens the stream when
+ * the cursor mode changes or when Mutter/PipeWire drop it (monitor unplugged,
+ * mode change, session lock transitions, PipeWire restart), so a viewer keeps
+ * streaming across those events without reconnecting.
+ */
+
+#include "capture/tr_capture_alt.h"
+#include "tr_desktop.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef TAILREMOTE_HAS_GNOME
+#include <systemd/sd-bus.h>
+#include "capture/tr_pw_video.h"
+#include "gnome/tr_mutter.h"
+
+typedef struct {
+    char        display_id[64];
+    char        connector[64];
+    int         fps;
+    tr_frame_cb on_frame;
+    void       *userdata;
+    bool        is_virtual;
+
+    pthread_mutex_t mu;
+    pthread_cond_t  cv;
+    pthread_t       thread;
+    bool            started;
+    bool            stop;
+    atomic_bool     show_cursor;
+    atomic_bool     reopen;
+
+    tr_mutter_session_t *sess;   /* supervisor thread only */
+    tr_pw_video_t       *video;  /* guarded by mu for settle */
+} gcap_t;
+
+static int resolve_connector(const char *display_id, char *out, size_t cap) {
+    tr_display_t d[16];
+    int n = tr_mutter_list_displays(d, 16);
+    if (n <= 0) return -1;
+    for (int i = 0; i < n; i++) {
+        if (display_id && display_id[0] && strcmp(d[i].id, display_id) == 0) {
+            snprintf(out, cap, "%s", d[i].id);
+            return 0;
+        }
+    }
+    if (display_id && display_id[0]) return -1;
+    for (int i = 0; i < n; i++) {
+        if (d[i].primary && !d[i].headless) {
+            snprintf(out, cap, "%s", d[i].id);
+            return 0;
+        }
+    }
+    snprintf(out, cap, "%s", d[0].id);
+    return 0;
+}
+
+static void close_stream(gcap_t *g) {
+    pthread_mutex_lock(&g->mu);
+    tr_pw_video_t *v = g->video;
+    g->video = NULL;
+    pthread_mutex_unlock(&g->mu);
+    if (v) tr_pw_video_destroy(v);
+    if (g->sess) {
+        tr_mutter_registry_drop(g->display_id[0] ? g->display_id : g->connector, g->sess);
+        tr_mutter_session_unref(g->sess);
+        g->sess = NULL;
+    }
+}
+
+static bool open_stream(gcap_t *g) {
+    if (g->is_virtual) {
+        return tr_mutter_virtual_set_sink(g->display_id, g->on_frame, g->userdata) == 0;
+    }
+    if (resolve_connector(g->display_id, g->connector, sizeof(g->connector)) != 0) {
+        fprintf(stderr, "[tailremote] gnome capture: display '%s' not found\n", g->display_id);
+        return false;
+    }
+    int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
+    tr_mutter_session_t *s = tr_mutter_session_open(g->connector, mode);
+    if (!s) return false;
+    tr_pw_video_cfg_t cfg = {
+        .node_id = tr_mutter_session_node_id(s),
+        .pw_fd = -1,
+        .target_fps = g->fps,
+    };
+    tr_pw_video_t *v = tr_pw_video_create(&cfg);
+    if (!v) {
+        tr_mutter_session_unref(s);
+        return false;
+    }
+    g->sess = s;
+    tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
+    tr_pw_video_set_sink(v, g->on_frame, g->userdata);
+    pthread_mutex_lock(&g->mu);
+    g->video = v;
+    pthread_mutex_unlock(&g->mu);
+    return true;
+}
+
+static bool stream_broken(gcap_t *g) {
+    if (g->is_virtual) return !tr_mutter_virtual_exists(g->display_id);
+    if (!g->sess) return true;
+    if (tr_mutter_session_closed(g->sess)) return true;
+    pthread_mutex_lock(&g->mu);
+    bool bad = !g->video || tr_pw_video_failed(g->video);
+    pthread_mutex_unlock(&g->mu);
+    return bad;
+}
+
+static void *supervisor_main(void *arg) {
+    gcap_t *g = (gcap_t *)arg;
+    int backoff_ms = 250;
+    bool opened = open_stream(g);
+    pthread_mutex_lock(&g->mu);
+    while (!g->stop) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        int wait_ms = opened ? 300 : backoff_ms;
+        ts.tv_nsec += (long)(wait_ms % 1000) * 1000000L;
+        ts.tv_sec += wait_ms / 1000 + ts.tv_nsec / 1000000000L;
+        ts.tv_nsec %= 1000000000L;
+        pthread_cond_timedwait(&g->cv, &g->mu, &ts);
+        if (g->stop) break;
+        pthread_mutex_unlock(&g->mu);
+
+        bool want_reopen = atomic_exchange(&g->reopen, false);
+        if (opened && (want_reopen || stream_broken(g))) {
+            if (!want_reopen) {
+                fprintf(stderr, "[tailremote] gnome capture: stream for %s lost, reopening\n",
+                        g->display_id[0] ? g->display_id : "primary");
+            }
+            if (g->is_virtual) tr_mutter_virtual_set_sink(g->display_id, NULL, NULL);
+            close_stream(g);
+            opened = false;
+            backoff_ms = want_reopen ? 0 : 250;
+        }
+        if (!opened) {
+            opened = open_stream(g);
+            if (opened) backoff_ms = 250;
+            else if (backoff_ms < 4000) backoff_ms = backoff_ms ? backoff_ms * 2 : 250;
+        }
+        pthread_mutex_lock(&g->mu);
+    }
+    pthread_mutex_unlock(&g->mu);
+    if (g->is_virtual) tr_mutter_virtual_set_sink(g->display_id, NULL, NULL);
+    close_stream(g);
+    return NULL;
+}
+
+static void *gcap_create(const char *display_id, int fps, tr_frame_cb cb, void *ud) {
+    gcap_t *g = (gcap_t *)calloc(1, sizeof(*g));
+    if (!g) return NULL;
+    if (display_id) snprintf(g->display_id, sizeof(g->display_id), "%s", display_id);
+    g->fps = fps > 0 ? fps : 60;
+    g->on_frame = cb;
+    g->userdata = ud;
+    pthread_mutex_init(&g->mu, NULL);
+    pthread_cond_init(&g->cv, NULL);
+    atomic_init(&g->show_cursor, false);
+    atomic_init(&g->reopen, false);
+    return g;
+}
+
+static int gcap_start(void *impl) {
+    gcap_t *g = (gcap_t *)impl;
+    if (!g || g->started) return -1;
+    g->is_virtual = g->display_id[0] && tr_mutter_virtual_exists(g->display_id);
+    if (!g->is_virtual) {
+        /* Fail fast (offer returns an error) when the monitor cannot be cast. */
+        char conn[64];
+        if (resolve_connector(g->display_id, conn, sizeof(conn)) != 0) return -1;
+    }
+    g->stop = false;
+    if (pthread_create(&g->thread, NULL, supervisor_main, g) != 0) return -1;
+    g->started = true;
+    return 0;
+}
+
+static void gcap_stop(void *impl) {
+    gcap_t *g = (gcap_t *)impl;
+    if (!g || !g->started) return;
+    pthread_mutex_lock(&g->mu);
+    g->stop = true;
+    pthread_cond_broadcast(&g->cv);
+    pthread_mutex_unlock(&g->mu);
+    pthread_join(g->thread, NULL);
+    g->started = false;
+}
+
+static void gcap_set_show_cursor(void *impl, bool show) {
+    gcap_t *g = (gcap_t *)impl;
+    if (!g) return;
+    bool old = atomic_exchange(&g->show_cursor, show);
+    if (old != show && g->started && !g->is_virtual) {
+        atomic_store(&g->reopen, true);
+        pthread_mutex_lock(&g->mu);
+        pthread_cond_broadcast(&g->cv);
+        pthread_mutex_unlock(&g->mu);
+    }
+}
+
+static void gcap_request_settle(void *impl) {
+    gcap_t *g = (gcap_t *)impl;
+    if (!g) return;
+    if (g->is_virtual) {
+        tr_mutter_virtual_request_settle(g->display_id);
+        return;
+    }
+    pthread_mutex_lock(&g->mu);
+    if (g->video) tr_pw_video_request_settle(g->video);
+    pthread_mutex_unlock(&g->mu);
+}
+
+static void gcap_destroy(void *impl) {
+    gcap_t *g = (gcap_t *)impl;
+    if (!g) return;
+    gcap_stop(g);
+    pthread_cond_destroy(&g->cv);
+    pthread_mutex_destroy(&g->mu);
+    free(g);
+}
+
+static const tr_capture_alt_ops_t k_gnome_capture = {
+    .name = "gnome",
+    .create = gcap_create,
+    .start = gcap_start,
+    .stop = gcap_stop,
+    .set_show_cursor = gcap_set_show_cursor,
+    .request_settle = gcap_request_settle,
+    .destroy = gcap_destroy,
+};
+
+/* ---------------- displays ---------------- */
+
+static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_name, size_t cap) {
+    (void)scale; /* Mutter picks the virtual monitor scale from its own policy. */
+    const char *name = "TAILREMOTE";
+    if (tr_mutter_virtual_ensure(name, w, h, fps) != 0) return -1;
+    if (out_name && cap) snprintf(out_name, cap, "%s", name);
+    return 0;
+}
+
+static int gdisp_remove_headless(const char *name) {
+    return tr_mutter_virtual_remove(name && name[0] ? name : "TAILREMOTE");
+}
+
+static void gdisp_wake_dpms(void) {
+    /* org.gnome.Mutter.DisplayConfig.PowerSaveMode: 0 = on. */
+    sd_bus *bus = NULL;
+    if (sd_bus_open_user(&bus) < 0) return;
+    sd_bus_set_property(bus, "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+                        "org.gnome.Mutter.DisplayConfig", "PowerSaveMode", NULL, "i", 0);
+    sd_bus_flush_close_unref(bus);
+}
+
+static const tr_display_alt_ops_t k_gnome_display = {
+    .list_displays = tr_mutter_list_displays,
+    .ensure_headless = gdisp_ensure_headless,
+    .remove_headless = gdisp_remove_headless,
+    .wake_dpms = gdisp_wake_dpms,
+};
+
+const tr_capture_alt_ops_t *tr_capture_gnome_ops(void) { return &k_gnome_capture; }
+const tr_display_alt_ops_t *tr_display_gnome_ops(void) { return &k_gnome_display; }
+
+#else
+
+const tr_capture_alt_ops_t *tr_capture_gnome_ops(void) { return NULL; }
+const tr_display_alt_ops_t *tr_display_gnome_ops(void) { return NULL; }
+
+#endif
+
+#ifndef TAILREMOTE_HAS_X11
+const tr_capture_alt_ops_t *tr_capture_x11_ops(void) { return NULL; }
+const tr_display_alt_ops_t *tr_display_x11_ops(void) { return NULL; }
+#endif
+
+const tr_capture_alt_ops_t *tr_capture_alt_active(void) {
+    switch (tr_desktop_backend()) {
+    case TR_DESKTOP_GNOME: return tr_capture_gnome_ops();
+    case TR_DESKTOP_X11: return tr_capture_x11_ops();
+    default: return NULL;
+    }
+}
+
+const tr_display_alt_ops_t *tr_display_alt_active(void) {
+    switch (tr_desktop_backend()) {
+    case TR_DESKTOP_GNOME: return tr_display_gnome_ops();
+    case TR_DESKTOP_X11: return tr_display_x11_ops();
+    default: return NULL;
+    }
+}

@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "capture/tr_capture_alt.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -383,6 +384,25 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
         return NULL;
     }
 
+    const tr_capture_alt_ops_t *alt = tr_capture_alt_active();
+    if (alt) {
+        tr_capture_t *acap = (tr_capture_t *)calloc(1, sizeof(*acap));
+        if (!acap) {
+            return NULL;
+        }
+        acap->alt_ops = alt;
+        acap->alt = alt->create(display_id, target_fps, on_frame, userdata);
+        acap->wake_fd = -1;
+        if (!acap->alt) {
+            free(acap);
+            return NULL;
+        }
+        if (display_id) {
+            snprintf(acap->display_id, sizeof(acap->display_id), "%s", display_id);
+        }
+        return acap;
+    }
+
     tr_capture_t *cap = (tr_capture_t *)calloc(1, sizeof(*cap));
     if (!cap) {
         return NULL;
@@ -425,6 +445,13 @@ int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
     }
+    if (cap->alt_ops) {
+        if (cap->alt_ops->start(cap->alt) != 0) {
+            return -1;
+        }
+        cap->started = true;
+        return 0;
+    }
     tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
@@ -441,6 +468,11 @@ void tr_capture_stop(tr_capture_t *cap) {
     if (!cap || !cap->started) {
         return;
     }
+    if (cap->alt_ops) {
+        cap->alt_ops->stop(cap->alt);
+        cap->started = false;
+        return;
+    }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
     wake_capture_thread(cap);
@@ -451,6 +483,10 @@ void tr_capture_stop(tr_capture_t *cap) {
 
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     if (!cap) {
+        return;
+    }
+    if (cap->alt_ops) {
+        cap->alt_ops->set_show_cursor(cap->alt, show);
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
@@ -465,6 +501,9 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->alt_ops) {
+        return; /* alternate backends deliver SHM frames only */
+    }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
@@ -475,12 +514,21 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->alt_ops) {
+        cap->alt_ops->request_settle(cap->alt);
+        return;
+    }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
 }
 
 void tr_capture_destroy(tr_capture_t *cap) {
     if (!cap) {
+        return;
+    }
+    if (cap->alt_ops) {
+        cap->alt_ops->destroy(cap->alt);
+        free(cap);
         return;
     }
     tr_capture_stop(cap);

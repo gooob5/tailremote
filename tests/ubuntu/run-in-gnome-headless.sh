@@ -67,6 +67,16 @@ if ! [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
   exit 1
 fi
 
+# GNOME opens the Activities overview at session start; it would swallow the
+# first clicks/keys meant for application windows. Close it.
+for _ in $(seq 1 30); do
+  gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+    --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<false>" \
+    >/dev/null 2>&1 && break
+  sleep 0.1
+done
+sleep 0.5
+
 set +e
 "$@"
 rc=$?

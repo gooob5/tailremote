@@ -1,5 +1,6 @@
 #include "tr_input_keymap.h"
 #include "tr_input_wayland_internal.h"
+#include "input/tr_input_gnome.h"
 
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode) {
     if (keycode >= 256) {
@@ -20,7 +21,10 @@ void tr_input_key_bitset_set(uint64_t bits[4], uint32_t keycode, bool down) {
     }
 }
 
-static uint32_t dom_code_to_evdev(const char *code) {
+uint32_t tr_input_dom_code_to_evdev(const char *code);
+#define dom_code_to_evdev tr_input_dom_code_to_evdev
+
+uint32_t tr_input_dom_code_to_evdev(const char *code) {
     if (!code || !code[0]) {
         return 0;
     }
@@ -321,6 +325,10 @@ int tr_input_upload_xkb_keymap(struct tr_input *in) {
 
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods) {
     if (!in || !dom_code) {
+        return;
+    }
+    if (in->gnome) {
+        tr_input_gnome_key(in->gnome, dom_code, down, mods);
         return;
     }
 

@@ -1,3 +1,4 @@
+#include "tr_desktop.h"
 #include "tr_omarchy.h"
 #include "tr_proc.h"
 
@@ -343,7 +344,10 @@ bool tr_omarchy_detect_ai_cli(char *out_name, size_t cap) {
 }
 
 pid_t tr_omarchy_copy_text_spawn(const char *text) {
-    if (!text || !*text || !tr_proc_find_in_path("wl-copy")) return -1;
+    /* GNOME: wl-copy cannot take the selection there; use our own `copy`
+     * subcommand (Mutter RemoteDesktop clipboard) instead. */
+    const bool via_self = tr_desktop_backend() == TR_DESKTOP_GNOME;
+    if (!text || !*text || (!via_self && !tr_proc_find_in_path("wl-copy"))) return -1;
 
     int mfd = memfd_create("tr-clip", MFD_CLOEXEC);
     if (mfd < 0) return -1;
@@ -385,6 +389,11 @@ pid_t tr_omarchy_copy_text_spawn(const char *text) {
         }
         tr_proc_close_fds_from(3);
 
+        if (via_self) {
+            char *self_argv[] = { "tailremote", "copy", "--type", "text/plain;charset=utf-8", NULL };
+            execv("/proc/self/exe", self_argv);
+            _exit(127);
+        }
         char *argv[] = { "wl-copy", "--type", "text/plain;charset=utf-8", NULL };
         execvp(argv[0], argv);
         _exit(127);

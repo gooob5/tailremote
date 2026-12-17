@@ -1,0 +1,285 @@
+// End-to-end test: real TailRemote web viewer (Chromium) <-> Ubuntu host.
+//
+// Drives the unmodified viewer in web/ against a running `tailremote up`
+// and checks results against ground truth on the host side:
+//   - WebRTC connects, H.264 frames decode at the display size
+//   - pointer / button / wheel / keyboard reach a real GTK app (input oracle)
+//   - clipboard round trip, file upload to Downloads
+//   - virtual display create / stream / remove
+//   - browser reload and host restart recovery
+//
+// Env: TR_URL (http://127.0.0.1:7442), TR_TOKEN, TR_ORACLE_LOG, TR_HOME,
+//      CHROME (browser with H.264), TR_RESTART_CMD (shell cmd that restarts host)
+import { chromium } from 'playwright';
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const URL0 = process.env.TR_URL || 'http://127.0.0.1:7442';
+const TOKEN = process.env.TR_TOKEN || 'abc123';
+const ORACLE = process.env.TR_ORACLE_LOG || '';
+const HOME = process.env.TR_HOME || process.env.HOME;
+const results = [];
+let failures = 0;
+
+function check(cond, name, detail = '') {
+  results.push({ ok: !!cond, name, detail });
+  if (!cond) failures++;
+  console.log(`${cond ? 'ok' : 'FAIL'} - ${name}${detail ? ' (' + detail + ')' : ''}`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function oracleEvents() {
+  if (!ORACLE || !fs.existsSync(ORACLE)) return [];
+  return fs.readFileSync(ORACLE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+async function waitFor(fn, ms, step = 100) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await sleep(step);
+  }
+  return null;
+}
+
+async function videoState(page) {
+  return page.evaluate(async () => {
+    const v = document.getElementById('screen');
+    let decoded = 0, codec = '', fps = 0;
+    const pc = window.__trTestPc;
+    if (pc) {
+      const stats = await pc.getStats();
+      stats.forEach((s) => {
+        if (s.type === 'inbound-rtp' && s.kind === 'video') {
+          decoded = s.framesDecoded || 0;
+          fps = s.framesPerSecond || 0;
+          const c = s.codecId && stats.get(s.codecId);
+          if (c) codec = c.mimeType + ' ' + (c.sdpFmtpLine || '');
+        }
+      });
+    }
+    return { w: v?.videoWidth || 0, h: v?.videoHeight || 0, decoded, codec, fps };
+  });
+}
+
+async function api(page, p, method = 'GET', body) {
+  return page.evaluate(async ({ p, method, body }) => {
+    const r = await fetch(p, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+    });
+    let j = null;
+    try { j = await r.json(); } catch {}
+    return { status: r.status, json: j };
+  }, { p, method, body });
+}
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream'],
+});
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+// Expose the viewer's RTCPeerConnection for stats (no viewer code changes).
+await ctx.addInitScript(() => {
+  const Orig = window.RTCPeerConnection;
+  window.__trPcCount = 0;
+  window.RTCPeerConnection = function (...a) {
+    const pc = new Orig(...a);
+    window.__trTestPc = pc;
+    window.__trPcCount++;
+    return pc;
+  };
+  window.RTCPeerConnection.prototype = Orig.prototype;
+  Object.setPrototypeOf(window.RTCPeerConnection, Orig);
+});
+const page = await ctx.newPage();
+const consoleErrors = [];
+page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+const http404 = [];
+let restarting = false;
+page.on('response', (r) => {
+  if (r.status() < 400 || r.status() === 401) return;
+  const p = new URL(r.url()).pathname;
+  // After a host restart the viewer's old session id is gone: 404s on it are expected.
+  if (restarting && r.status() === 404 && p.startsWith('/api/sessions/')) return;
+  http404.push(r.status() + ' ' + p);
+});
+
+// ---- 1. connect ----
+const t0 = Date.now();
+await page.goto(`${URL0}/t/${TOKEN}`);
+const st = await waitFor(async () => {
+  const s = await videoState(page);
+  return s.decoded >= 1 && s.w > 0 ? s : null;
+}, 20000);
+check(st, 'video decodes after connect', st ? `${st.w}x${st.h} ${st.codec} in ${Date.now() - t0} ms` : 'timeout');
+const status = (await api(page, '/api/status')).json;
+const primary = status?.displays?.find((d) => d.primary) || status?.displays?.[0];
+// The host may downscale to the negotiated H.264 level (tr_capture_fit_size);
+// the decoded size must match what the host reports and keep the aspect ratio.
+const sess0 = status?.sessions?.[0];
+check(st && sess0 && st.w === sess0.width && st.h === sess0.height, 'decoded size equals host encode size',
+  sess0 ? `${sess0.width}x${sess0.height}` : 'no session');
+check(primary && st && Math.abs(st.w / st.h - primary.width / primary.height) < 0.02, 'aspect ratio preserved',
+  primary ? `display ${primary.width}x${primary.height}` : 'no display');
+check(st && /H264/.test(st.codec), 'negotiated H.264', st?.codec);
+const sess = status?.sessions?.[0];
+check(sess && sess.encoder, 'status reports session encoder', sess?.encoder);
+
+// ---- 2. input ----
+const box = await page.locator('#screen').boundingBox();
+if (ORACLE) {
+  // GNOME's focus-stealing prevention leaves a freshly mapped window
+  // unfocused; click it through the viewer first, like a user would.
+  let focused = false;
+  for (let i = 0; i < 6 && !focused; i++) {
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.6);
+    focused = !!(await waitFor(async () => {
+      const ev = oracleEvents();
+      const lastFocus = ev.filter((e) => e.ev === 'focus-in' || e.ev === 'focus-out').pop();
+      return lastFocus && lastFocus.ev === 'focus-in';
+    }, 1500));
+  }
+  check(focused, 'oracle window focused by a viewer click');
+}
+const before = oracleEvents().length;
+if (ORACLE) {
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.25);
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
+  await sleep(300);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up({ button: 'right' });
+  await sleep(200);
+  await page.mouse.wheel(0, 240);
+  await sleep(300);
+  await page.locator('#stage').focus();
+  await page.keyboard.type('hi2'); // physical keys: shift state comes from real Shift events
+  await page.keyboard.press('Enter');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Control+KeyB');
+  await sleep(800);
+  const ev = oracleEvents().slice(before);
+  const mot = ev.filter((e) => e.ev === 'motion');
+  const last = mot[mot.length - 1];
+  const ex = Math.round((primary?.width || 0) * 0.5), ey = Math.round((primary?.height || 0) * 0.5);
+  check(last && Math.abs(last.x - ex) <= 3 && Math.abs(last.y - ey) <= 3, 'pointer lands at mapped position',
+    last ? `got ${last.x},${last.y} want ${ex},${ey}` : 'no motion');
+  check(ev.some((e) => e.ev === 'press' && e.button === 1) && ev.some((e) => e.ev === 'release' && e.button === 1),
+    'left click delivered');
+  check(ev.some((e) => e.ev === 'press' && e.button === 3), 'right click delivered');
+  const sc = ev.filter((e) => e.ev === 'scroll');
+  check(sc.length > 0 && sc.some((e) => e.dy > 0 || e.direction === 1), 'wheel scroll down delivered', `${sc.length} events`);
+  const typed = ev.filter((e) => e.ev === 'keydown').map((e) => e.char || `<${e.keyval}>`).join('');
+  check(typed.includes('hi2'), 'typed text delivered', JSON.stringify(typed));
+  check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'Return'), 'Enter delivered');
+  check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'A' && (e.state & 1)), 'Shift+A delivered as A with Shift');
+  check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'b' && (e.state & 4)), 'Ctrl+B delivered with Control');
+  const downs = ev.filter((e) => e.ev === 'keydown').length, ups = ev.filter((e) => e.ev === 'keyup').length;
+  check(downs === ups, 'no stuck keys (downs == ups)', `${downs}/${ups}`);
+}
+
+// ---- 3. clipboard ----
+const clipText = 'TailRemote ✓ clipboard ' + Date.now();
+const w = await api(page, '/api/clipboard', 'POST', { text: clipText });
+check(w.status === 200, 'POST /api/clipboard', String(w.status));
+await sleep(300);
+const r = await api(page, '/api/clipboard');
+check(r.json?.text === clipText, 'GET /api/clipboard round trip', JSON.stringify(r.json));
+
+// ---- 4. file upload ----
+const fname = `tr-e2e-${Date.now()}.txt`;
+const up = await page.evaluate(async (fname) => {
+  const r = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: { 'X-Filename': encodeURIComponent(fname), 'X-Destination': 'downloads', 'X-Transfer-Id': 'e2e1' },
+    body: new Blob(['hello from the viewer\n'.repeat(1000)]),
+  });
+  return { status: r.status, json: await r.json().catch(() => null) };
+}, fname);
+const upPath = path.join(HOME, 'Downloads', up.json?.name || fname);
+check(up.status === 200 && fs.existsSync(upPath) && fs.statSync(upPath).size === 22000,
+  'file upload lands in Downloads', `${up.status} ${upPath}`);
+const trav = await page.evaluate(async () => {
+  const r = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: { 'X-Filename': encodeURIComponent('../../evil.txt'), 'X-Destination': 'downloads', 'X-Transfer-Id': 'e2e2' },
+    body: 'x',
+  });
+  return { status: r.status, json: await r.json().catch(() => null) };
+});
+check(!fs.existsSync(path.join(HOME, 'evil.txt')) && !fs.existsSync(path.join(path.dirname(HOME), 'evil.txt')),
+  'upload path traversal neutralised', JSON.stringify(trav));
+
+// ---- 5. virtual display ----
+const vd = await api(page, '/api/displays', 'POST', { width: 1024, height: 768, hiDPI: false });
+check(vd.status === 200 && vd.json?.id, 'create virtual display', JSON.stringify(vd.json));
+const vid = vd.json?.id;
+if (vid) {
+  const st2 = (await api(page, '/api/status')).json;
+  const row = st2.displays.find((d) => d.id === vid);
+  check(row && row.isVirtual && row.width === 1024 && row.height === 768, 'virtual display listed', JSON.stringify(row));
+  await page.goto(`${URL0}/display/${encodeURIComponent(vid)}`);
+  const vs = await waitFor(async () => {
+    const s = await videoState(page);
+    return s.decoded >= 1 && s.w > 0 ? s : null;
+  }, 20000);
+  // The viewer matches the virtual display to its own viewport (1280x720 here).
+  check(vs && vs.w >= 640, 'virtual display streams', vs ? `${vs.w}x${vs.h}` : 'timeout');
+  const st3 = (await api(page, '/api/status')).json;
+  const row3 = st3.displays.find((d) => d.id === vid);
+  check(row3 && vs && Math.abs(vs.w / vs.h - row3.width / row3.height) < 0.02, 'virtual stream matches its mode',
+    row3 ? `mode ${row3.width}x${row3.height} stream ${vs?.w}x${vs?.h}` : '');
+  // Back to primary, then remove.
+  await page.goto(`${URL0}/display/${encodeURIComponent(primary.id)}`);
+  await waitFor(async () => (await videoState(page)).decoded >= 1, 15000);
+  const del = await api(page, '/api/displays/' + encodeURIComponent(vid), 'DELETE');
+  check(del.status === 200, 'delete virtual display', String(del.status));
+  await sleep(800);
+  const st4 = (await api(page, '/api/status')).json;
+  check(!st4.displays.some((d) => d.id === vid), 'virtual display gone after delete');
+}
+
+// ---- 6. reload recovery ----
+await page.reload();
+const rs = await waitFor(async () => {
+  const s = await videoState(page);
+  return s.decoded >= 1 ? s : null;
+}, 20000);
+check(rs, 'reconnects after browser reload');
+
+// ---- 7. host restart recovery ----
+if (process.env.TR_RESTART_CMD) {
+  const pcBefore = await page.evaluate(() => window.__trPcCount);
+  restarting = true;
+  execSync(process.env.TR_RESTART_CMD, { stdio: 'inherit' });
+  const t1 = Date.now();
+  const hs = await waitFor(async () => {
+    try {
+      const n = await page.evaluate(() => window.__trPcCount);
+      if (n <= pcBefore) return null;
+      const s = await videoState(page);
+      return s.decoded >= 1 ? s : null;
+    } catch { return null; }
+  }, 60000, 250);
+  check(hs, 'viewer recovers after host restart', hs ? `${Date.now() - t1} ms` : 'timeout');
+}
+
+const sessions = (await api(page, '/api/status')).json?.sessions || [];
+check(sessions.length >= 1, 'session listed in status');
+check(consoleErrors.filter((e) => !/favicon|i18n|dl\.tailremote|404 \(Not Found\)/.test(e)).length === 0, 'no viewer console errors',
+  consoleErrors.slice(0, 3).join(' | '));
+
+check(http404.length === 0, 'no failing HTTP requests from viewer', [...new Set(http404)].join(', '));
+await browser.close();
+fs.writeFileSync(process.env.TR_RESULTS || '/tmp/tr-e2e-results.json', JSON.stringify(results, null, 2));
+console.log(`${failures ? 'FAILED' : 'PASSED'}: ${results.length - failures}/${results.length}`);
+process.exit(failures ? 1 : 0);

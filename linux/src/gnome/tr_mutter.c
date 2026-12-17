@@ -45,6 +45,7 @@ int32_t tr_mutter_button_code(uint32_t button_index) {
 bool tr_mutter_available(void) { return false; }
 int tr_mutter_list_displays(tr_display_t *o, int m) { (void)o; (void)m; return -1; }
 tr_mutter_session_t *tr_mutter_session_open(const char *c, int m) { (void)c; (void)m; return NULL; }
+tr_mutter_session_t *tr_mutter_session_open_input_only(void) { return NULL; }
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { (void)s; return 0; }
 bool tr_mutter_session_closed(tr_mutter_session_t *s) { (void)s; return true; }
 void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) { (void)s; *w = 0; *h = 0; }
@@ -61,6 +62,7 @@ int tr_mutter_clipboard_enable(tr_mutter_session_t *s) { (void)s; return -1; }
 int tr_mutter_clipboard_read(tr_mutter_session_t *s, const char *m, uint8_t **d, size_t *l) { (void)s; (void)m; (void)d; (void)l; return -1; }
 int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *m, const uint8_t *d, size_t l) { (void)s; (void)m; (void)d; (void)l; return -1; }
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *o, size_t c) { (void)s; (void)o; (void)c; return -1; }
+bool tr_mutter_clipboard_owned(tr_mutter_session_t *s) { (void)s; return false; }
 void tr_mutter_registry_put(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
 void tr_mutter_registry_drop(const char *d, tr_mutter_session_t *s) { (void)d; (void)s; }
 tr_mutter_session_t *tr_mutter_registry_get(const char *d) { (void)d; return NULL; }
@@ -462,6 +464,15 @@ static tr_mutter_session_t *session_open_impl(const char *connector, int cursor_
     r = sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "Start", &err, NULL, "");
     if (r < 0) goto fail;
 
+    /* Mutter creates the session's virtual keyboard on first use and the
+     * focused client re-enters the keyboard then: the very first key event of
+     * a session is lost (verified against a GTK client). Warm it up with
+     * VoidSymbol, which maps to no key and reaches no client. */
+    sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "NotifyKeyboardKeysym", NULL, NULL,
+                       "ub", 0xffffffu, 1);
+    sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "NotifyKeyboardKeysym", NULL, NULL,
+                       "ub", 0xffffffu, 0);
+
     if (pthread_create(&s->thread, NULL, dispatch_main, s) != 0) goto fail;
     s->thread_started = true;
 
@@ -498,6 +509,10 @@ fail_nolog:
 
 tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mode) {
     return session_open_impl(connector, cursor_mode, true);
+}
+
+tr_mutter_session_t *tr_mutter_session_open_input_only(void) {
+    return session_open_impl(NULL, TR_MUTTER_CURSOR_HIDDEN, false);
 }
 
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { return s ? s->node_id : 0; }
@@ -695,6 +710,14 @@ int tr_mutter_clipboard_write(tr_mutter_session_t *s, const char *mime, const ui
     return r < 0 ? -1 : 0;
 }
 
+bool tr_mutter_clipboard_owned(tr_mutter_session_t *s) {
+    if (!s || atomic_load(&s->closed)) return false;
+    pthread_mutex_lock(&s->mu);
+    bool own = s->clip_we_own;
+    pthread_mutex_unlock(&s->mu);
+    return own;
+}
+
 int tr_mutter_clipboard_mimes(tr_mutter_session_t *s, char *out, size_t cap) {
     if (!s || !out || cap == 0) return -1;
     if (tr_mutter_clipboard_enable(s) != 0) return -1;
@@ -782,6 +805,8 @@ typedef struct {
     int                  width, height, fps;
     tr_mutter_session_t *sess;
     tr_pw_video_t       *video;
+    tr_frame_cb          sink;      /* survives resize (recreate) */
+    void                *sink_ud;
 } virt_t;
 static pthread_mutex_t g_virt_mu = PTHREAD_MUTEX_INITIALIZER;
 static virt_t g_virt[TR_VIRT_MAX];
@@ -818,7 +843,13 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
         pthread_mutex_unlock(&g_virt_mu);
         return 0;
     }
-    if (v) virt_destroy_locked(v); /* resize = recreate: Mutter sizes from negotiation */
+    tr_frame_cb keep_sink = NULL;
+    void *keep_ud = NULL;
+    if (v) {
+        keep_sink = v->sink;
+        keep_ud = v->sink_ud;
+        virt_destroy_locked(v); /* resize = recreate: Mutter sizes from negotiation */
+    }
     v = NULL;
     for (int i = 0; i < TR_VIRT_MAX; i++) {
         if (!g_virt[i].sess) { v = &g_virt[i]; break; }
@@ -855,6 +886,9 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
     v->fps = cfg.target_fps;
     v->sess = s;
     v->video = video;
+    v->sink = keep_sink;
+    v->sink_ud = keep_ud;
+    if (keep_sink) tr_pw_video_set_sink(video, keep_sink, keep_ud);
 
     /* The monitor appears once the stream negotiated; find its connector. */
     for (int tries = 0; tries < 40 && !v->connector[0]; tries++) {
@@ -894,7 +928,11 @@ int tr_mutter_virtual_remove(const char *name) {
 int tr_mutter_virtual_set_sink(const char *name, tr_frame_cb cb, void *ud) {
     pthread_mutex_lock(&g_virt_mu);
     virt_t *v = name ? virt_find_locked(name) : NULL;
-    if (v) tr_pw_video_set_sink(v->video, cb, ud);
+    if (v) {
+        v->sink = cb;
+        v->sink_ud = ud;
+        tr_pw_video_set_sink(v->video, cb, ud);
+    }
     pthread_mutex_unlock(&g_virt_mu);
     return v ? 0 : -1;
 }

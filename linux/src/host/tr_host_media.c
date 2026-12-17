@@ -156,6 +156,14 @@ static void on_rtc_request_keyframe(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
     atomic_store(&s->force_idr, true);
+    /* PLI/FIR on a static desktop: damage-driven capture (Mutter, screencopy
+     * with damage) produces no new frame, so re-emit the last one to carry the
+     * IDR. trylock: this callback may run inside a send under media_mu, in
+     * which case the frame being encoded already picks up force_idr. */
+    if (pthread_mutex_trylock(&s->media_mu) == 0) {
+        if (s->cap) tr_capture_request_settle(s->cap);
+        pthread_mutex_unlock(&s->media_mu);
+    }
 }
 
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
@@ -219,6 +227,12 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         uint8_t mods = (uint8_t)tr_jv_i64(tr_jv_get(root, "modifiers"), 0);
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
+        }
+    } else if (strcmp(type, "text") == 0 && in) {
+        /* Soft keyboard / IME commit text (web/input-touch.js). */
+        const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
+        if (text[0]) {
+            tr_input_text(in, text);
         }
     }
     tr_json_free(root);
