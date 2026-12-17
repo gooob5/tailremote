@@ -210,8 +210,8 @@ static void *capture_main(void *arg) {
         int64_t next = now_us(), last_emit = 0, last_geom_check = now_us();
         bool dirty = true;
         int last_px = -1, last_py = -1;
-        bool broken = false;
-        while (!broken) {
+        /* Any failure breaks out; the outer loop tears down and reopens. */
+        for (;;) {
             if (!wait_until(c, next)) { teardown(&st); return NULL; }
             next += interval;
             int64_t now = now_us();
@@ -243,17 +243,16 @@ static void *capture_main(void *arg) {
             if (now - last_geom_check > 1000000) {
                 last_geom_check = now;
                 tr_x11_monitor_t m;
-                if (!tr_x11_find_monitor(st.dpy, c->display_id, &m)) { broken = true; break; }
+                if (!tr_x11_find_monitor(st.dpy, c->display_id, &m)) break;
                 if (m.x != st.mon.x || m.y != st.mon.y || m.width != st.mon.width || m.height != st.mon.height) {
                     fprintf(stderr, "[capture/x11] %s changed to %dx%d, reopening\n", m.name, m.width, m.height);
-                    broken = true;
                     break;
                 }
             }
 
             bool settle = atomic_exchange(&c->settle, false);
             if (!dirty && !settle) continue;
-            if (dirty && !grab(&st)) { broken = true; break; }
+            if (dirty && !grab(&st)) break;
             if (show_cursor && dirty) composite_cursor(&st);
             tr_frame_t f;
             memset(&f, 0, sizeof(f));
