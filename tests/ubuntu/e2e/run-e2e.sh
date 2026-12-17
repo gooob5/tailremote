@@ -4,14 +4,19 @@
 #
 #   tests/ubuntu/e2e/run-e2e.sh /path/to/tailremote [playwright-dir]
 #
-# CHROME must point at a Chromium with H.264 (e.g. /snap/bin/chromium);
+# CHROME: a Chrome/Chromium with H.264 (default: google-chrome, else snap chromium);
 # Playwright's bundled Chromium has no proprietary codecs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${1:?tailremote binary}"
 PWDIR="${2:-$HOME/pw}"
-export CHROME="${CHROME:-/snap/bin/chromium}"
+if [[ -z "${CHROME:-}" ]]; then
+  for c in /usr/bin/google-chrome /usr/bin/google-chrome-stable /snap/bin/chromium; do
+    [[ -x "$c" ]] && { CHROME="$c"; break; }
+  done
+fi
+export CHROME="${CHROME:?no H.264-capable Chrome/Chromium found; set CHROME}"
 
 if [[ -z "${TR_IN_SESSION:-}" ]]; then
   export TR_IN_SESSION=1
@@ -66,8 +71,12 @@ set +e
 cp "$HERE/viewer_e2e.mjs" "$PWDIR/.tr_viewer_e2e.mjs"
 # The browser runs outside the private session: snap confinement tracks apps
 # through the real user systemd/D-Bus, not the test session's private bus.
-(cd "$PWDIR" && HOME="$HOME_SAVE" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
-   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" node .tr_viewer_e2e.mjs)
+if [[ "$CHROME" == /snap/* ]]; then
+  (cd "$PWDIR" && HOME="$HOME_SAVE" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" node .tr_viewer_e2e.mjs)
+else
+  (cd "$PWDIR" && HOME="$HOME_SAVE" node .tr_viewer_e2e.mjs)
+fi
 rc=$?
 set -e
 stop_host

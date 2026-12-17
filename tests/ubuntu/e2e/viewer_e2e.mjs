@@ -145,6 +145,11 @@ if (ORACLE) {
       return lastFocus && lastFocus.ev === 'focus-in';
     }, 1500));
   }
+  if (process.env.TR_SHOTS) {
+    await page.screenshot({ path: `${process.env.TR_SHOTS}/after-focus-click.png` });
+    await new Promise((r) => setTimeout(r, 400));
+    await page.screenshot({ path: `${process.env.TR_SHOTS}/after-focus-click-400ms.png` });
+  }
   check(focused, 'oracle window focused by a viewer click');
 }
 const before = oracleEvents().length;

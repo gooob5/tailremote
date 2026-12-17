@@ -2,7 +2,7 @@
 # Run a command inside a private, headless GNOME Shell (Mutter) Wayland session.
 # Used by Ubuntu integration tests: no display hardware or login session needed.
 #
-#   tests/ubuntu/run-in-gnome-headless.sh [--x11] [--size WxH] -- <command...>
+#   tests/ubuntu/run-in-gnome-headless.sh [--size WxH] -- <command...>
 #
 # Starts: private D-Bus session bus, PipeWire + WirePlumber, gnome-shell --headless
 # with one virtual monitor. Exports WAYLAND_DISPLAY / XDG_RUNTIME_DIR /
@@ -48,8 +48,11 @@ pipewire-pulse >>"$LOG" 2>&1 & pids+=($!)
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=GNOME
 export WAYLAND_DISPLAY=tr-wayland-0
+extra=()
+# TR_GNOME_DEBUG=1: expose org.gnome.Shell.DebugControl for diagnostics.
+[[ -n "${TR_GNOME_DEBUG:-}" ]] && extra+=(--debug-control)
 gnome-shell --headless --wayland --no-x11 --wayland-display "$WAYLAND_DISPLAY" \
-  --virtual-monitor "$SIZE" >>"$LOG" 2>&1 & pids+=($!)
+  --virtual-monitor "$SIZE" "${extra[@]}" >>"$LOG" 2>&1 & pids+=($!)
 
 for _ in $(seq 1 100); do
   if gdbus call --session --dest org.gnome.Mutter.RemoteDesktop \
@@ -68,14 +71,31 @@ if ! [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
 fi
 
 # GNOME opens the Activities overview at session start; it would swallow the
-# first clicks/keys meant for application windows. Close it.
-for _ in $(seq 1 30); do
+# first clicks/keys meant for application windows. Close it and wait until it
+# stays closed (GNOME 50 re-opens it when the startup animation completes).
+ov_get() {
+  gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+    --method org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive 2>/dev/null
+}
+ov_close() {
   gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
     --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<false>" \
-    >/dev/null 2>&1 && break
-  sleep 0.1
+    >/dev/null 2>&1
+}
+closed_streak=0
+for _ in $(seq 1 100); do
+  if [[ "$(ov_get)" == "(<false>,)" ]]; then
+    closed_streak=$((closed_streak + 1))
+    [[ $closed_streak -ge 5 ]] && break
+  else
+    closed_streak=0
+    ov_close
+  fi
+  sleep 0.2
 done
-sleep 0.5
+if [[ $closed_streak -lt 5 ]]; then
+  echo "run-in-gnome-headless: warning: Activities overview did not stay closed" >&2
+fi
 
 set +e
 "$@"

@@ -75,6 +75,8 @@ win.connect("focus-in-event", lambda *_a: emit("focus-in"))
 win.connect("focus-out-event", lambda *_a: emit("focus-out"))
 win.connect("enter-notify-event", lambda _w, e: emit("enter", x=round(e.x_root), y=round(e.y_root)))
 win.connect("leave-notify-event", lambda _w, e: emit("leave", x=round(e.x_root), y=round(e.y_root)))
+win.connect("configure-event", lambda _w, e: emit("configure", x=e.x, y=e.y, w=e.width, h=e.height) and False)
+win.connect("window-state-event", lambda _w, e: emit("state", state=int(e.new_window_state)) and False)
 win.connect("destroy", Gtk.main_quit)
 
 

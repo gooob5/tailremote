@@ -490,6 +490,23 @@ void tr_sleep_inhibit_init(tr_sleep_inhibit_t *inh) {
     inh->pipe_fd = -1;
 }
 
+
+/* systemd-inhibit gained --no-ask-password in v256 (Ubuntu 24.04 has 255). */
+static bool inhibit_supports_no_ask_password(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    const char *argv[] = { "systemd-inhibit", "--help", NULL };
+    char *out = NULL;
+    int code = -1;
+    cached = 0;
+    if (tr_proc_capture(argv, 2000, 65536, true, &out, NULL, &code) == 0 && out &&
+        strstr(out, "--no-ask-password")) {
+        cached = 1;
+    }
+    free(out);
+    return cached == 1;
+}
+
 static void sleep_inhibit_wait_reap(pid_t pid) {
     int st = 0;
     struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L };
@@ -536,6 +553,7 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
     }
 
     if (!tr_proc_find_in_path("systemd-inhibit") || !tr_proc_find_in_path("cat")) return;
+    bool no_ask = inhibit_supports_no_ask_password();
 
     int pfd[2];
     if (pipe(pfd) != 0) return;
@@ -563,15 +581,22 @@ void tr_sleep_inhibit_set(tr_sleep_inhibit_t *inh, bool active) {
             if (dn > 2) close(dn);
         }
         tr_proc_close_fds_from(3);
+        /* Never ask for interactive polkit authorization: where policy
+         * requires it (inactive/remote sessions), the agent would put an
+         * admin password dialog on the shared desktop, stealing focus from
+         * the remote user. Without the flag (systemd < 256) the request
+         * simply fails in that case. */
         char *argv[] = {
             "systemd-inhibit",
             "--what=idle:sleep",
             "--who=TailRemote",
             "--why=Active remote desktop session",
             "--mode=block",
+            no_ask ? "--no-ask-password" : "cat",
             "cat",
             NULL
         };
+        if (!no_ask) argv[6] = NULL;
         execvp(argv[0], argv);
         _exit(127);
     }

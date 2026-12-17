@@ -46,7 +46,7 @@ if(TAILREMOTE_ENABLE_OPENH264)
   endif()
 endif()
 message(STATUS "TailRemote: OpenH264 software encoder=${TR_HAS_OPENH264} ${TR_OPENH264_SONAME}")
-message(STATUS "TailRemote: PipeWire=${PIPEWIRE_FOUND} GNOME/portal backends=${TR_HAS_GNOME}")
+message(STATUS "TailRemote: PipeWire=${PIPEWIRE_FOUND} GNOME (Mutter D-Bus) backend=${TR_HAS_GNOME}")
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")

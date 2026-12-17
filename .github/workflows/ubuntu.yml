@@ -1,0 +1,161 @@
+name: Ubuntu Port
+
+# Ubuntu 24.04 / 26.04 build, tests, packaging, and a live GNOME (Mutter)
+# integration + browser end-to-end run. Independent of ci-checks.yml so the
+# existing Arch, TailRTC, web and macOS jobs are unchanged.
+
+on:
+  push:
+    paths:
+      - 'linux/**'
+      - 'tailrtc/**'
+      - 'shared/**'
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'tests/ubuntu/**'
+      - 'docs/ubuntu/**'
+      - '.github/workflows/ubuntu.yml'
+  pull_request:
+    paths:
+      - 'linux/**'
+      - 'tailrtc/**'
+      - 'shared/**'
+      - 'web/**'
+      - 'tests/ubuntu/**'
+      - '.github/workflows/ubuntu.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ubuntu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_DEPS: >-
+    build-essential cmake ninja-build pkgconf python3 binutils
+    libwayland-dev wayland-protocols libpipewire-0.3-dev libssl-dev
+    libsystemd-dev libopenh264-dev
+  PACKAGE_DEPS: debhelper dpkg-dev fakeroot lintian desktop-file-utils sudo
+
+jobs:
+  build:
+    name: Build, unit tests, package (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 24.04 amd64
+            runs-on: ubuntu-24.04
+            container: ''
+          - name: 24.04 arm64
+            runs-on: ubuntu-24.04-arm
+            container: ''
+          - name: 26.04 amd64
+            runs-on: ubuntu-24.04
+            container: ubuntu:26.04
+    runs-on: ${{ matrix.runs-on }}
+    container: ${{ matrix.container || null }}
+    steps:
+      - name: Install dependencies
+        shell: bash
+        run: |
+          SUDO=""; [[ $(id -u) != 0 ]] && SUDO=sudo
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends git ca-certificates $BUILD_DEPS $PACKAGE_DEPS
+          . /etc/os-release; echo "Ubuntu $VERSION_ID ($VERSION_CODENAME) $(dpkg --print-architecture)"
+
+      - uses: actions/checkout@v4
+
+      - name: Configure + build (Release, distro hardening flags)
+        shell: bash
+        run: |
+          eval "$(dpkg-buildflags --export=sh)"
+          cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          grep -E "TailRemote: (GNOME|OpenH264)" -r build/CMakeCache.txt >/dev/null || true
+
+      - name: Unit + contract tests
+        run: ctest --test-dir build --output-on-failure -LE live
+
+      - name: Unit tests under ASan/UBSan (Debug)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -S linux -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-asan --parallel --target test_ubuntu_units test_openh264_roundtrip test_update_check
+          ctest --test-dir build-asan --output-on-failure -R "^(test_ubuntu_units|test_openh264_roundtrip|test_update_check)$"
+
+      - name: Build .deb (old + new version for the upgrade test)
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          linux/packaging/ubuntu/build-deb.sh --version 0.0.1 --nocheck --out dist/old
+          linux/packaging/ubuntu/build-deb.sh --out dist
+          ls -l dist dist/old
+
+      - name: Lintian
+        shell: bash
+        run: |
+          # Fail on errors and warnings; info tags are reported only.
+          lintian --info --fail-on error,warning dist/tailremote_*.deb
+
+      - name: Package lifecycle (install, enable, upgrade, remove, purge)
+        shell: bash
+        run: tests/ubuntu/package/test-deb-lifecycle.sh dist/old/tailremote_*.deb dist/tailremote_*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tailremote-deb-${{ strategy.job-index }}
+          path: dist/tailremote_*.deb
+
+  gnome-live:
+    name: Live GNOME session + browser E2E (24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build + GNOME session dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            $BUILD_DEPS gnome-shell mutter pipewire wireplumber pipewire-pulse \
+            dbus-daemon python3-gi gir1.2-gtk-3.0 libopenh264-7 libglib2.0-bin
+
+      - name: Build (Debug)
+        run: |
+          cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel
+
+      - name: Mutter capture / input / clipboard / virtual monitor test
+        run: tests/ubuntu/run-in-gnome-headless.sh -- build/test_gnome_live
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Playwright (driver only; uses the runner's Google Chrome for H.264)
+        run: |
+          mkdir -p "$HOME/pw" && cd "$HOME/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.49.1
+          google-chrome --version
+
+      - name: Browser end-to-end (viewer <-> host <-> GNOME)
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
+
+      - name: Upload e2e logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gnome-e2e-logs
+          path: /tmp/tr-e2e.*/
+          if-no-files-found: ignore

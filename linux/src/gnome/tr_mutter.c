@@ -78,6 +78,7 @@ bool tr_mutter_virtual_name_for_connector(const char *c, char *o, size_t n) { (v
 
 struct tr_mutter_session {
     atomic_int      refs;
+    atomic_bool     pointer_primed;
     pthread_mutex_t mu;      /* guards bus */
     pthread_cond_t  cv;
     sd_bus         *bus;
@@ -389,6 +390,7 @@ static tr_mutter_session_t *session_open_impl(const char *connector, int cursor_
     tr_mutter_session_t *s = (tr_mutter_session_t *)calloc(1, sizeof(*s));
     if (!s) return NULL;
     atomic_init(&s->refs, 1);
+    atomic_init(&s->pointer_primed, false);
     atomic_init(&s->closed, false);
     pthread_mutex_init(&s->mu, NULL);
     pthread_cond_init(&s->cv, NULL);
@@ -555,7 +557,18 @@ static int send_noreply(tr_mutter_session_t *s, const char *member, const char *
 
 int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) {
     if (!s || !s->stream_path[0]) return -1;
-    return send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, x, y);
+    int rc = send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, x, y);
+    if (rc == 0 && !atomic_exchange(&s->pointer_primed, true)) {
+        /* Mutter creates the session's virtual pointer on first use; clients
+         * bind wl_pointer only then and get pointer focus from the *next*
+         * motion. Without a second, different position (repeats of the same
+         * point are coalesced) a following click is delivered to no client
+         * (seen on GNOME 50). Nudge 1 px and come back. */
+        double nx = x >= 1.0 ? x - 1.0 : x + 1.0;
+        send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, nx, y);
+        rc = send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, x, y);
+    }
+    return rc;
 }
 int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t btn, bool pressed) {
     return send_noreply(s, "NotifyPointerButton", "ib", btn, pressed ? 1 : 0);

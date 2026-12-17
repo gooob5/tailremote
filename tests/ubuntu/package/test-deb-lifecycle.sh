@@ -22,6 +22,9 @@ systemctl --user disable tailremote-host.service >/dev/null 2>&1 || true
 # --- install
 t "install old package with apt (dependencies resolved)" sudo apt-get install -y "$OLD"
 OLDV=$(dpkg-deb -f "$OLD" Version); NEWV=$(dpkg-deb -f "$NEW" Version)
+if ! dpkg --compare-versions "$NEWV" gt "$OLDV"; then
+  echo "FAIL - new package version $NEWV is not greater than old $OLDV"; exit 1
+fi
 t "installed version is $OLDV" test "$(dpkg-query -W -f='${Version}' tailremote)" = "$OLDV"
 t "binary on PATH runs" /usr/bin/tailremote --version
 t "binary is PIE + full RELRO + NX stack" bash -c "readelf -h /usr/bin/tailremote | grep -q 'DYN' && readelf -d /usr/bin/tailremote | grep -q BIND_NOW && ! readelf -lW /usr/bin/tailremote | grep GNU_STACK | grep -q RWE"
@@ -29,7 +32,11 @@ t "binary has no setuid/setgid bit" bash -c "test ! -u /usr/bin/tailremote && te
 t "no files owned by non-root" bash -c "! dpkg -L tailremote | xargs -r stat -c '%U' 2>/dev/null | grep -vqx root"
 t "viewer assets installed" test -s /usr/share/tailremote/web/index.html
 t "user unit installed" test -f /usr/lib/systemd/user/tailremote-host.service
+if ! command -v systemd-analyze >/dev/null; then
+  skp "systemd-analyze not installed: unit verify"
+else
 t "user unit passes systemd-analyze verify" bash -c "systemd-analyze --user verify /usr/lib/systemd/user/tailremote-host.service 2>&1 | grep -v -e 'Failed to connect' -e 'XDG_RUNTIME_DIR' | (! grep -q .)"
+fi
 t "no system-wide service installed" bash -c "! dpkg -L tailremote | grep -q '/lib/systemd/system/'"
 if command -v desktop-file-validate >/dev/null; then
   t "desktop entry valid" desktop-file-validate /usr/share/applications/tailremote.desktop
