@@ -1,3 +1,4 @@
+#include "tr_desktop.h"
 #include "tr_autostart.h"
 #include "tr_panel_state.h"
 #include "tr_capture.h"
@@ -415,8 +416,10 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
         (void)fetch_local_status_port(TR_TS_DEFAULT_HTTPS_PORT, st);
     }
 
-    /* Refresh displays directly if host HTTP wasn't reachable */
-    if (!st->host_running) {
+    /* Refresh displays directly if host HTTP wasn't reachable. Not on the
+     * portal backend: listing there opens a RemoteDesktop session, which
+     * would ask the user for remote-control consent on behalf of the panel. */
+    if (!st->host_running && tr_desktop_backend() != TR_DESKTOP_PORTAL) {
         st->network_error[0] = '\0';
         tr_display_t disps[16];
         int n = tr_capture_list_displays(disps, 16);

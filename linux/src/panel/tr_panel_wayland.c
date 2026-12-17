@@ -243,6 +243,10 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     p.display = wl_display_connect(NULL);
     if (!p.display) {
         fprintf(stderr, "Could not connect to Wayland display (is WAYLAND_DISPLAY set?).\n");
+        if (getenv("DISPLAY"))
+            fprintf(stderr, "The TailRemote panel needs a Wayland session. On X11 run the host with\n"
+                            "  systemctl --user enable --now tailremote-host.service\n"
+                            "and get the viewer URL from 'tailremote status'.\n");
         tr_panel_gfx_unload(&p.gfx);
         return 1;
     }
