@@ -1,0 +1,94 @@
+.TH TAILREMOTE 1 "December 2026" "tailremote" "User Commands"
+.SH NAME
+tailremote \- remote desktop host for the browser over WebRTC
+.SH SYNOPSIS
+.B tailremote
+.RI [ command ]
+.RI [ options ]
+.SH DESCRIPTION
+.B tailremote
+streams the local desktop to a web browser over WebRTC and injects the
+viewer's keyboard, mouse, touch and clipboard input. Viewers connect through
+Tailscale (HTTPS via
+.BR "tailscale serve" )
+or, in Direct Network mode, over a LAN or VPN with a session token.
+.PP
+On Ubuntu GNOME (Wayland or Xorg) capture, input, clipboard and virtual
+displays use Mutter's org.gnome.Mutter.RemoteDesktop and ScreenCast D\-Bus
+services; video is encoded with VA\-API or NVENC when available and with
+OpenH264 otherwise. On Hyprland the wlroots protocols are used.
+.SH COMMANDS
+.TP
+.B panel
+Open the native hub window (status, displays, sessions, settings).
+.TP
+.B up
+Run the host server in the foreground. The packaged systemd user unit
+.B tailremote-host.service
+runs this command.
+.TP
+.B status
+Print Tailscale, display, encoder and desktop backend status.
+.TP
+.BR copy " [" \-\-type
+.IR MIME ]
+Read standard input and own the desktop clipboard with it (GNOME). Other
+desktops use
+.BR wl\-copy (1).
+.TP
+.BR \-\-version ", " \-v
+Print the version.
+.TP
+.BR \-\-help ", " \-h
+Show usage.
+.SH OPTIONS FOR up
+.TP
+.BI \-\-port " N"
+Local HTTP port (default 7442).
+.TP
+.BI \-\-https\-port " N"
+Tailscale Serve HTTPS port (default 7443).
+.TP
+.BI \-\-web\-dir " DIR"
+Viewer assets (default /usr/share/tailremote/web).
+.TP
+.B \-\-headless
+Create a virtual output when no display exists.
+.TP
+.B \-\-direct
+Direct Network mode: listen on all interfaces and require a session token.
+.TP
+.BI \-\-token " TOKEN"
+Token for Direct Network mode.
+.TP
+.B \-\-no\-serve
+Do not configure
+.BR "tailscale serve" .
+.SH ENVIRONMENT
+.TP
+.B TAILREMOTE_BACKEND
+Force the desktop backend:
+.BR gnome ", " hyprland " or " x11 .
+.TP
+.B TAILREMOTE_FORCE_SOFTWARE_ENCODER
+Use OpenH264 even when a hardware encoder exists.
+.TP
+.B TAILREMOTE_DISABLE_SOFTWARE_ENCODER
+Never fall back to OpenH264.
+.SH FILES
+.TP
+.I ~/.config/tailremote/
+Settings and the Direct Network token.
+.TP
+.I /usr/lib/systemd/user/tailremote-host.service
+User service; enable with
+.BR "systemctl \-\-user enable \-\-now tailremote\-host.service" .
+.TP
+.I /usr/share/doc/tailremote/UBUNTU.md
+Ubuntu guide: install, desktops, codecs, networking, troubleshooting.
+.SH SECURITY
+Anyone who can open the viewer controls the desktop. Keep Direct Network
+mode on trusted networks, use long tokens, and prefer Tailscale ACLs.
+.SH SEE ALSO
+.BR tailscale (1),
+.BR systemctl (1)

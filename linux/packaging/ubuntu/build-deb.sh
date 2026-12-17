@@ -33,8 +33,11 @@ SRC="$WORK/tailremote-$VERSION"
 mkdir -p "$SRC"
 # Tracked files only (no build dirs, no local state); fall back to a filtered copy.
 if git -C "$ROOT" rev-parse >/dev/null 2>&1; then
-  git -C "$ROOT" ls-files -z --cached --others --exclude-standard \
-    | (cd "$ROOT" && xargs -0 tar -cf - --no-recursion) | tar -xf - -C "$SRC"
+  # Working-tree state of tracked + untracked-but-not-ignored files; skip
+  # files deleted in the working tree but still in the index.
+  (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard \
+    | perl -0ne 'chop; print "$_\0" if -e $_ && !-d $_' \
+    | xargs -0 tar -cf - --no-recursion) | tar -xf - -C "$SRC"
 else
   tar -C "$ROOT" --exclude=.git --exclude='build*' --exclude=dist -cf - . | tar -xf - -C "$SRC"
 fi

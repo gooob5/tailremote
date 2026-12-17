@@ -108,6 +108,16 @@ struct tr_mutter_session {
     int             stop_fd;
 };
 
+
+/* Bounded copy that always terminates (connector/display names are short;
+ * avoids -Wformat-truncation false positives under _FORTIFY_SOURCE=3). */
+static void str_copy(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    size_t n = src ? strnlen(src, cap - 1) : 0;
+    if (n) memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static int64_t mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -885,7 +895,7 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
             for (int b = 0; b < nbefore; b++) {
                 if (strcmp(after[a], before[b]) == 0) { seen = true; break; }
             }
-            if (!seen) snprintf(v->connector, sizeof(v->connector), "%s", after[a]);
+            if (!seen) str_copy(v->connector, sizeof(v->connector), after[a]);
         }
     }
     snprintf(s->connector, sizeof(s->connector), "%s", v->connector);
@@ -942,7 +952,7 @@ bool tr_mutter_virtual_name_for_connector(const char *connector, char *out, size
     pthread_mutex_lock(&g_virt_mu);
     for (int i = 0; i < TR_VIRT_MAX; i++) {
         if (g_virt[i].sess && strcmp(g_virt[i].connector, connector) == 0) {
-            snprintf(out, cap, "%s", g_virt[i].name);
+            str_copy(out, cap, g_virt[i].name);
             ok = true;
             break;
         }
@@ -1092,7 +1102,7 @@ static int list_connectors(char conns[][64], int max) {
     int n = 0;
     if (get_state(mons, 16, NULL, 0, &n) < 0) return 0;
     if (n > max) n = max;
-    for (int i = 0; i < n; i++) snprintf(conns[i], 64, "%s", mons[i].connector);
+    for (int i = 0; i < n; i++) str_copy(conns[i], 64, mons[i].connector);
     return n;
 }
 

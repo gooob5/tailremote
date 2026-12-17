@@ -1,7 +1,0 @@
-#!/bin/sh
-set -e
-# Per-user services cannot be stopped from a root maintainer script without
-# touching every session; they stop at logout or with
-#   systemctl --user disable --now tailremote-host.service
-#DEBHELPER#
-exit 0
