@@ -616,7 +616,7 @@ void tr_portal_close(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
-/* Fire-and-forget input notification on the session. */
+/* Input notification on the session, in order. */
 static int notify(const char *member, const char *sig, ...) {
     pthread_mutex_lock(&g_mu);
     if (!g_alive || !g_bus) { pthread_mutex_unlock(&g_mu); return -1; }
@@ -630,9 +630,14 @@ static int notify(const char *member, const char *sig, ...) {
         r = sd_bus_message_appendv(m, sig, ap);
         va_end(ap);
     }
-    if (r >= 0) r = sd_bus_message_set_expect_reply(m, 0);
-    if (r >= 0) r = sd_bus_send(g_bus, m, NULL);
-    if (r >= 0) sd_bus_flush(g_bus);
+    /* Wait for each reply: fire-and-forget calls were reordered on the way
+     * to the compositor (a key release overtaken by the next press got
+     * dropped, leaving the key stuck). Local round trips are sub-ms. */
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message *reply = NULL;
+    if (r >= 0) r = sd_bus_call(g_bus, m, 1000 * 1000, &err, &reply);
+    sd_bus_message_unref(reply);
+    sd_bus_error_free(&err);
     sd_bus_message_unref(m);
     pump(g_bus);
     pthread_mutex_unlock(&g_mu);

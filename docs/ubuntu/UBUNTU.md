@@ -1,1 +1,350 @@
-# TailRemote on Ubuntu (placeholder, replaced before release)
+# TailRemote on Ubuntu
+
+This guide covers the Ubuntu port of the TailRemote Linux host: installing,
+building, desktop support, codecs, networking, the systemd service,
+uninstalling, and troubleshooting.
+
+The original Linux host targets Omarchy (Arch Linux with Hyprland), and that
+path is unchanged. On Ubuntu the host picks a desktop backend for the session
+it runs in:
+
+| Session | Backend | Capture / input / clipboard |
+|---|---|---|
+| GNOME on Wayland (default Ubuntu desktop) | `gnome` | Mutter RemoteDesktop + ScreenCast D-Bus APIs, PipeWire video |
+| GNOME on Xorg (24.04 only) | `gnome` | Same APIs; no virtual displays |
+| KDE Plasma on Wayland (Kubuntu) | `portal` | xdg-desktop-portal RemoteDesktop + ScreenCast, PipeWire video, wl-clipboard |
+| KDE Plasma on X11, Xfce, MATE, LXQt, other Xorg sessions | `x11` | MIT-SHM + XDamage capture, XTEST input, ICCCM clipboard |
+| Hyprland / wlroots compositors | `hyprland` (original) | wlr-screencopy, wlr virtual input, wl-clipboard |
+
+Supported releases are Ubuntu 24.04 LTS and 26.04 LTS, on amd64 and arm64.
+[UBUNTU_FEATURE_MATRIX.md](UBUNTU_FEATURE_MATRIX.md) lists what was verified
+on each release and desktop, and what was not.
+
+## Install
+
+No published `.deb` exists yet, so build one from this checkout (the next
+section shows how) and install it with apt so its dependencies resolve:
+
+```sh
+sudo apt install ./tailremote_2.2.0+ubuntu24.04_amd64.deb
+```
+
+Then enable the host for your user. Do not run it as root.
+
+```sh
+systemctl --user enable --now tailremote-host.service
+```
+
+The package installs:
+
+| Path | Purpose |
+|---|---|
+| `/usr/bin/tailremote` | Host, CLI and panel (one binary) |
+| `/usr/share/tailremote/web/` | Browser viewer served to clients |
+| `/usr/lib/systemd/user/tailremote-host.service` | User service, started with the graphical session |
+| `/usr/share/applications/tailremote.desktop` | Launcher for the panel |
+| `/usr/share/man/man1/tailremote.1.gz` | Manual page |
+| `/usr/share/doc/tailremote/` | This guide, licences, security policy |
+
+Nothing runs as root and the package installs no setuid binaries, udev rules
+or system services.
+
+### Dependencies
+
+apt installs the hard dependencies automatically: glibc, OpenSSL 3, PipeWire
+client library, libsystemd, libwayland-client and the X11 client libraries.
+
+The package also recommends the following, which apt installs by default:
+
+| Package | Needed for |
+|---|---|
+| `libopenh264-7` (24.04) / `libopenh264-8` (26.04) | Software H.264 when no hardware encoder works (loaded at run time) |
+| `libva2`, `libva-drm2`, `libgbm1` | VA-API hardware encoding (Intel/AMD) |
+| `pipewire` | Screen capture streams and audio |
+| `wl-clipboard` | Clipboard on KDE Plasma Wayland and other non-GNOME Wayland sessions |
+| `xdg-desktop-portal` | KDE Plasma Wayland backend |
+| `libxkbcommon0`, `libcairo2`, `libpango*` | Panel UI |
+| `libcurl4t64` | Update checks |
+| `libnotify-bin` | Desktop notifications |
+
+These are suggested, not installed by default:
+
+- `tailscale`, for Tailscale mode.
+- A VA driver: `intel-media-va-driver-non-free`, `intel-media-va-driver` or
+  `mesa-va-drivers`.
+
+## Build from source
+
+On a supported Ubuntu release, install the build dependencies:
+
+```sh
+sudo apt install build-essential cmake ninja-build pkgconf \
+  libwayland-dev wayland-protocols libpipewire-0.3-dev libssl-dev \
+  libsystemd-dev libopenh264-dev libx11-dev libxext-dev libxtst-dev \
+  libxrandr-dev libxfixes-dev libxdamage-dev python3
+```
+
+Then build and run the tests:
+
+```sh
+cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+(cd build && ctest --output-on-failure)
+./build/tailremote up --web-dir web
+```
+
+To build the package instead (it needs `debhelper`, `dpkg-dev` and the build
+dependencies above):
+
+```sh
+linux/packaging/ubuntu/build-deb.sh --out dist
+lintian dist/*.deb
+```
+
+`build-deb.sh` copies the tracked files to a scratch directory and never
+modifies the checkout. The package version is
+`<upstream>+ubuntu<release>`, for example `2.2.0+ubuntu24.04`.
+
+These CMake options leave out a backend. All of them default to `ON`:
+
+| Option | Effect when `OFF` |
+|---|---|
+| `TAILREMOTE_ENABLE_GNOME` | No GNOME or portal backend, and no libsystemd dependency |
+| `TAILREMOTE_ENABLE_X11` | No X11 backend, and no libX11 dependency |
+| `TAILREMOTE_ENABLE_OPENH264` | No software H.264 fallback |
+
+## Using it
+
+```sh
+tailremote status      # URL, desktop backend, encoder, Tailscale state
+tailremote panel       # Panel UI (Wayland sessions only)
+tailremote up          # Run the host in the foreground (the service does this)
+echo hi | tailremote copy   # Put text on the desktop clipboard
+```
+
+Open the URL that `tailremote status` prints in any modern browser.
+
+## GNOME
+
+GNOME needs no extra setup.
+
+The host uses the same Mutter D-Bus services as GNOME Remote Desktop, and no
+consent dialog appears. Like GNOME Remote Desktop, any program running in
+your session could use these services. While those services are in use,
+GNOME Shell's top bar shows a sharing indicator.
+
+- **Virtual displays** work on GNOME Wayland. Mutter creates them through
+  `RecordVirtual`, and they appear in GNOME Settings > Displays while in use.
+  GNOME on Xorg cannot create them, and the host reports
+  `virtualDisplays: false` there.
+- **GNOME 50 (Ubuntu 26.04)** has no Xorg session. The host uses the Wayland
+  path.
+- Input goes through the host's RemoteDesktop session's virtual pointer and
+  keyboard.
+
+## KDE Plasma
+
+### Plasma on Wayland
+
+The host asks xdg-desktop-portal for a RemoteDesktop session that includes
+screen sharing, which needs consent:
+
+- **Plasma 6 (Ubuntu 26.04)** shows a dialog asking whether to allow remote
+  control. After you allow it once, the portal hands the host a restore token
+  (stored in `~/.config/tailremote/portal-restore-token`, mode 0600) and
+  later sessions start without asking.
+- **Plasma 5.27 (Ubuntu 24.04)** shows only a notification that a remote
+  control session started, and returns no restore token.
+
+On an unattended machine, pre-authorize remote control the way KDE's own
+KRdp documents it. Run this inside the Plasma session:
+
+```sh
+flatpak permission-set kde-authorized remote-desktop tailremote yes
+# without flatpak installed:
+gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
+  --object-path /org/freedesktop/impl/portal/PermissionStore \
+  --method org.freedesktop.impl.portal.PermissionStore.SetPermission \
+  kde-authorized true remote-desktop tailremote "['yes']"
+```
+
+The host registers itself with the portal under the app ID `tailremote`. The
+installed `tailremote.desktop` is what makes that ID known to the portal.
+xdg-desktop-portal 1.18 (24.04) lacks the registry, so the registration step
+is skipped there, which does no harm.
+
+Limitations on KDE Plasma Wayland:
+
+- No virtual displays. The portal cannot create monitors.
+- Clipboard goes through `wl-copy`/`wl-paste` (package `wl-clipboard`).
+
+### Plasma on X11, and other Xorg desktops
+
+The `x11` backend works with any Xorg session: Plasma X11, Xfce, MATE, LXQt,
+Cinnamon and others.
+
+- No virtual displays.
+- The panel is a Wayland application and cannot open on X11. Use the CLI
+  (`tailremote status` shows the URL) and the systemd service.
+- With several monitors, each RandR monitor is a separate display in the
+  viewer.
+
+## Wayland vs X11 at a glance
+
+| | GNOME Wayland | GNOME Xorg | Plasma Wayland | Plasma X11 / other Xorg |
+|---|---|---|---|---|
+| Consent prompt | No | No | Plasma 6: once (or pre-authorize) | No |
+| Virtual displays | Yes | No | No | No |
+| Panel UI | Yes | No (Wayland only) | Yes | No |
+| Clipboard both ways, file copy offers | Yes | Yes | Yes (needs wl-clipboard) | Yes |
+| Audio | Yes | Yes | Yes | Yes |
+
+## GPU and codecs
+
+The host tries hardware encoders first and falls back to software:
+
+1. **VA-API** (Intel, AMD): needs a VA driver package and read/write access
+   to `/dev/dri/renderD128`. Your user gets it through the `render` group or
+   the active-seat ACL.
+2. **NVENC** (NVIDIA): needs the proprietary driver (`libnvidia-encode`).
+3. **OpenH264**: Cisco's software H.264, loaded at run time from the Ubuntu
+   package (`libopenh264.so.7` on 24.04, `.so.8` on 26.04).
+
+`tailremote status` shows which encoder a session uses. To check VA-API, run
+`vainfo` (package `vainfo`).
+
+Environment overrides for the service: run
+`systemctl --user edit tailremote-host.service`, then add:
+
+```ini
+[Service]
+Environment=TAILREMOTE_FORCE_SOFTWARE_ENCODER=1
+# or Environment=TAILREMOTE_DISABLE_SOFTWARE_ENCODER=1
+```
+
+The software encoder negotiates a size the browser's H.264 level accepts, so
+a 1080p desktop may stream at a lower resolution. Hardware encoders do not
+have this limit.
+
+## Networking
+
+There are two ways to connect.
+
+- **Tailscale mode** (default). The host runs `tailscale serve --bg` to
+  publish its local HTTP port (7442) as HTTPS on port 7443 of your tailnet
+  name. `tailscale serve` must be allowed for your user:
+
+  ```sh
+  sudo tailscale set --operator=$USER
+  ```
+
+  Without that, start with `--no-serve` and expose the port yourself.
+- **Direct Network mode**. The host listens on TCP 7444, on all interfaces,
+  with a random access token. Turn it on in the panel or with
+  `tailremote up --direct`. Use it only on networks you trust, such as a LAN
+  or VPN. The token is the only credential.
+
+Video and audio go over WebRTC on UDP, using a port the system picks for each
+session.
+
+Ubuntu ships with ufw disabled. If you enable it, allow the Direct mode port:
+
+```sh
+sudo ufw allow 7444/tcp
+```
+
+ICE connectivity checks normally open the UDP path through a stateful
+firewall. This port was not tested with ufw enabled.
+
+## Service management
+
+```sh
+systemctl --user enable --now tailremote-host.service   # start now and at login
+systemctl --user status tailremote-host.service
+journalctl --user -u tailremote-host.service -f          # logs
+systemctl --user restart tailremote-host.service         # after an upgrade
+systemctl --user disable --now tailremote-host.service
+```
+
+The unit is `WantedBy=graphical-session.target` and `PartOf` it. It starts
+when your desktop session starts and stops when you log out. It needs the
+session's display and D-Bus environment, which GNOME and KDE import into the
+user manager. On a minimal X11 session that does not import them, run
+`systemctl --user import-environment DISPLAY XAUTHORITY` first.
+
+The panel's "Launch at login" switch enables or disables this unit. It does
+not create a separate autostart entry, so only one host runs.
+
+Upgrades replace the binary in place. Running hosts keep the old version
+until you restart them. The package's postinst says so.
+
+## Uninstall
+
+```sh
+systemctl --user disable --now tailremote-host.service
+sudo apt remove tailremote      # or: sudo apt purge tailremote
+```
+
+Per-user data is never removed by the package:
+
+- `~/.config/tailremote/`: settings, Direct mode token, portal restore token.
+- `~/.cache/tailremote/`.
+
+Delete them by hand if you want them gone.
+
+On KDE, also remove any pre-authorization:
+
+```sh
+gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
+  --object-path /org/freedesktop/impl/portal/PermissionStore \
+  --method org.freedesktop.impl.portal.PermissionStore.DeletePermission \
+  kde-authorized remote-desktop tailremote
+```
+
+If you used `tailscale serve`, run `tailscale serve --https=7443 off`.
+
+## Troubleshooting
+
+**`tailremote status` says the host is not running.** Check
+`systemctl --user status tailremote-host.service` and its journal. If the
+unit is inactive with `Requisite=graphical-session.target` unmet, your
+session did not start `graphical-session.target`, which happens with some
+minimal window managers. Run `tailremote up` from a terminal in the session
+instead.
+
+**Wrong desktop backend.** The `Desktop:` line of `tailremote status` shows
+the backend in use. To force one, set `TAILREMOTE_BACKEND` to `gnome`, `x11`,
+`portal`, `hyprland` or `wlroots` in the service environment, as shown in
+"GPU and codecs".
+
+**Black screen or no video on KDE Plasma Wayland.** The portal is waiting for
+consent: look for the dialog or notification, or pre-authorize as shown
+above. If a stale restore token is refused, the host deletes it and asks
+again. Make sure `xdg-desktop-portal-kde` is installed. Kubuntu installs it.
+
+**Clipboard does not sync on KDE Plasma Wayland.** Install `wl-clipboard`.
+
+**No audio.** The host captures the default output device's monitor through
+PipeWire. Check with `wpctl status` that a sink exists. Ubuntu desktops run
+`pipewire-pulse`, which provides one.
+
+**Low frame rate on a machine without a GPU encoder.** The software encoder
+is CPU-bound. See [PERFORMANCE.md](PERFORMANCE.md) for measured costs.
+The viewer's Data Saver mode lowers the bitrate.
+
+**`tailscale serve failed`.** Run `sudo tailscale set --operator=$USER`, or
+start with `--no-serve`.
+
+**An admin password prompt appears on the remote desktop.** Older systemd
+versions ask polkit when the host inhibits sleep. The host passes
+`--no-ask-password` where systemd supports it (version 256 and later, which
+means Ubuntu 26.04). On 24.04, if your policy requires authorization to
+inhibit sleep, the prompt can appear. Dismissing it only means the machine
+may sleep.
+
+## Licence
+
+TailRemote is licensed under AGPL-3.0; see `LICENSE` and
+`THIRD_PARTY_LICENSES.md` (installed in `/usr/share/doc/tailremote/`).
+OpenH264 is not bundled. Ubuntu's `libopenh264` package is used when
+installed.

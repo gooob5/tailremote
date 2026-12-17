@@ -254,6 +254,9 @@ static void print_local_diagnostics(void) {
            (desktop && desktop[0]) ? desktop : "unset",
            (wl_dpy && wl_dpy[0]) ? wl_dpy : "unset",
            (hypr_sig && hypr_sig[0]) ? "yes" : "no");
+    tr_desktop_t backend = tr_desktop_backend();
+    printf("Desktop:    %s backend, virtual displays %s (override: TAILREMOTE_BACKEND)\n",
+           tr_desktop_name(backend), tr_desktop_supports_virtual_displays() ? "supported" : "not supported");
 
     const char *render_state = "none";
     struct stat st;
