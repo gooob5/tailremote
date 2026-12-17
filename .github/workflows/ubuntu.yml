@@ -181,3 +181,49 @@ jobs:
           name: gnome-e2e-logs
           path: /tmp/tr-e2e.*/
           if-no-files-found: ignore
+
+  kde-wayland-live:
+    # KDE Plasma Wayland through xdg-desktop-portal. Needs the vkms kernel
+    # module and a logind seat0 session (tests/ubuntu/kde/run-kde-seat-session.sh);
+    # verified on Ubuntu 24.04 and 26.04 VMs, not yet on hosted runners, so it
+    # runs on manual dispatch only and is not a required check.
+    name: Live KDE Plasma Wayland session + browser E2E (24.04, manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build + KDE session dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            $BUILD_DEPS kwin-wayland kwin-common xdg-desktop-portal xdg-desktop-portal-kde \
+            qtwayland5 wl-clipboard libgl1-mesa-dri libegl-mesa0 pipewire wireplumber \
+            dbus-daemon python3-gi gir1.2-gtk-3.0 libopenh264-7 libglib2.0-bin \
+            "linux-modules-extra-$(uname -r)" || \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            $BUILD_DEPS kwin-wayland kwin-common xdg-desktop-portal xdg-desktop-portal-kde \
+            qtwayland5 wl-clipboard libgl1-mesa-dri libegl-mesa0 pipewire wireplumber \
+            dbus-daemon python3-gi gir1.2-gtk-3.0 libopenh264-7 libglib2.0-bin
+
+      - name: Build (Debug)
+        run: |
+          cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Playwright (driver only; uses the runner's Google Chrome for H.264)
+        run: |
+          mkdir -p "$HOME/pw" && cd "$HOME/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.49.1
+
+      - name: Browser end-to-end (viewer <-> host <-> KWin via portal)
+        env:
+          CHROME: /usr/bin/google-chrome
+          TR_SESSION: kde
+        run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"

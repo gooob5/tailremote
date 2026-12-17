@@ -42,7 +42,7 @@ export TR_TOKEN="e2etok"
 export TR_URL="http://127.0.0.1:7442"
 HOSTLOG="$WORK/host.log"
 
-if [[ "${TR_SESSION:-gnome}" == kde ]]; then
+if [[ "${TR_SESSION:-gnome}" == kde && -z "${TR_KDE_NO_PREAUTH:-}" ]]; then
   # Pre-authorize remote desktop for app id "tailremote" the way KRdp
   # documents it (flatpak permission-set kde-authorized remote-desktop ...),
   # so no consent dialog is needed in this unattended session.
