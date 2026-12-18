@@ -296,7 +296,7 @@ for example
 
 | Parameter | Effect |
 | --- | --- |
-| `mode=game` (or `game=1`) | Game streaming: audio on, no data saver, highest frame rate, the browser's jitter buffer held at 0-30 ms, encoder start rate 12 Mbit/s (it adapts from there), and the first click captures mouse and keyboard as if Game was pressed. The stream is limited to the device's screen size. |
+| `mode=game` (or `game=1`) | Game streaming: audio on, no data saver, highest frame rate, the browser's jitter buffer held at 0-30 ms, encoder start rate 25 Mbit/s (it adapts from there), and the first click captures mouse and keyboard as if Game was pressed. The stream is limited to the device's screen size. |
 | `res=deck`, `res=WxH`, `res=native` | Largest stream size: 1280x800, an explicit size, or this device's screen (the default in game mode). With the automatic virtual display on, the host renders at that size natively; otherwise the host monitor is scaled down to fit. |
 | `steam=1` | Open Steam Big Picture on the host (`steam steam://open/bigpicture`; native, Snap or Flatpak Steam). Only for the first viewer to connect, and at most once a minute, so a reload never pulls a running game back to the menu. |
 | `return=<URL>` | Where the Exit button goes. Only `http` and `https` URLs are followed. |
@@ -315,25 +315,6 @@ Deck) on the controller for about 1.2 seconds. That works from the
 browser's gamepad list and from the Steam Deck passthrough; it is only
 active when the page was opened with `mode=game` or `return=`.
 
-**A Steam Deck viewer** (`steam=1`, `res=deck`, or a 1280x800 touchscreen)
-gets its own screen without any setting: the host makes a virtual display of
-exactly 1280x800 (no scaling, no bars), turns its real monitors off
-(GNOME on Wayland; the layout is saved and restored exactly), and the
-Deck's touchscreen acts where it touches rather than as a trackpad. Other
-viewers do not get this unless the automatic virtual display is on. The
-Deck's own trackpads work as pointer and scroll while Steam is not running
-on the host (the controller stays in its normal mode and Chrome sees a
-mouse); once Steam runs there, the passthrough starts and Steam Input takes
-the trackpads (`/api/status` reports `steamRunning`).
-
-**When the Deck leaves** (Exit, the chord, or a dropped connection of about
-two seconds) and no one else is connected, the host asks every game process
-Steam started to end, closes Big Picture (`steam steam://close/bigpicture`),
-removes the virtual display and puts the monitors back at once, as
-Moonlight does. This is only done for a viewer that opened Big Picture, never
-while the host itself shuts down (an update does not kill a game), and a
-game that ignores the polite request is left running.
-
 What is not covered: Steam, Chrome's behaviour in a Steam kiosk shortcut and
 the Deck's own controller are untested here (no Deck, no x86 Steam). The
 exit chord for the passthrough reads View and Menu from bits 4 and 6 of byte
@@ -342,92 +323,56 @@ unverified on a Deck. The encoders were already tuned for low latency
 (NVENC ultra-low-latency, VAAPI low-delay, one reference frame); no
 end-to-end latency was measured.
 
-**Steam Deck controller passthrough (experimental).** The browser's gamepad
+**A Steam Deck viewer** (`steam=1`, `res=deck`, or a screen of exactly
+1280x800) gets its own screen whether it opens the plain desktop or Steam Big
+Picture: the host makes a virtual display of 1280x800, turns its real
+monitors off (GNOME on Wayland; the layout is saved and restored exactly) and
+streams that display, with Big Picture on it for `steam=1`. The Deck's
+controls are not touched: it sends its inputs as an ordinary keyboard, mouse
+and gamepad, as it did before. When the last viewer leaves (Exit, the
+Select+Start chord, or a connection that drops for about two seconds) after
+Big Picture was opened, the host asks every game process Steam started to end,
+closes Big Picture and brings the monitors back at once. A plain desktop
+session gives the monitors back after about ten seconds. This is not done
+while the host itself stops, so an update never kills a game. Checked in a
+VM with a stand-in `steam`; not run on a real Deck.
+
+**Steam Deck controller passthrough: switched off since 2.3.0.** It did not
+work well enough (Steam did not open the virtual controller; see the release
+notes of 2.2.7 to 2.2.9, which have the USB version) and the host no longer
+offers it. The text below describes the older, unused code.
+
+**Steam Deck controller passthrough (old, not offered).** The browser's gamepad
 interface only sees an Xbox-style pad: no back buttons, no trackpads, no
 gyro. With passthrough, Chrome on the Deck reads the controller's raw
 reports (WebHID) and the host replays them on a virtual Steam Deck
-controller (Valve 28de:1205), so Steam on the host sees a Deck controller
-and applies its own Steam Input layouts. Every byte of the 64-byte state
-report crosses unchanged, so the four back buttons (L4, L5, R4, R5), both
-trackpads (touch and click), gyro, pressure, and the Steam and "..." buttons
-are all carried; what Steam on the host does with them is its layout.
+controller (Valve 28de:1205), so Steam on the host sees a real Deck
+controller and applies its own Steam Input layouts: the four back buttons,
+both trackpads, gyro and pressure included. Only read-only queries go to
+the real controller; the Deck's own Steam keeps control of it.
 
-The virtual controller is a real USB device, made through the kernel's
-virtual USB host controller (`vhci-hcd`, with USB/IP framing over a socket
-pair inside the process): three HID interfaces like the hardware (keyboard,
-mouse, and the controller on interface 2), so `hid-steam`, hidraw, udev and
-Steam see what a Deck presents. An earlier version made a bare HID device
-with `/dev/uhid`; Steam never opened it (a uhid device has no USB parent,
-so its interface number is -1). That is still the fallback when `vhci-hcd`
-is not set up.
-
-- **On the host, once** (needs root; sets up the virtual USB host controller
-  for your user and loads it at every boot; `/dev/uhid` access for the
-  fallback too):
+- On the host, the user needs write access to `/dev/uhid`, which is
+  root-only on Ubuntu. This one-time rule gives it to the logged-in user
+  (it lets that user's programs create HID devices, as Steam's rules
+  already do for `/dev/uinput`):
 
   ```bash
-  sudo tailremote setup-controller
+  echo 'KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"' | sudo tee /etc/udev/rules.d/60-tailremote-uhid.rules >/dev/null && sudo udevadm control --reload && sudo udevadm trigger --name-match=uhid && sudo modprobe uhid
   ```
 
-  Then `systemctl --user restart tailremote-host.service`. No log-out is
-  needed. `tailremote status` shows `Controller: Steam Deck passthrough
-  ready, via a virtual USB device`; `/api/status` has `steamDeck: true` and
-  `steamDeckBackend: "usb"` (or `"uhid"`). If the kernel has no `vhci-hcd`
-  module (on Ubuntu it is in `linux-modules-extra-$(uname -r)` for some
-  kernels), the command says so and passthrough falls back to uhid.
+  Then log out and back in. `/api/status` reports `steamDeck: true` when
+  it is available.
 - On the Deck, Chrome needs the controller's hidraw device:
 
   ```bash
   flatpak override --user --device=all --filesystem=/run/udev:ro com.google.Chrome
   ```
 
-- In the viewer, press **Deck** and pick the Steam Deck controller in
-  Chrome's list. Chrome remembers it. Once it has been picked, the button
-  appears on its own at the next load and passthrough starts without asking
-  (also when the controller was already connected before the page opened).
-  With a launcher URL (`mode=game`) the button is always shown. While
-  passthrough is on, the Xbox-style copy of the Deck's controls is not
-  sent, so games do not see two controllers. Press **Deck** again to stop.
-- **Lizard mode.** A Deck whose own Steam is not running has its trackpads
-  and buttons emulating a mouse and keys, and may send no state reports at
-  all. If no report arrives within 1.5 seconds of starting, the viewer sends
-  the commands Steam and `hid-steam` use to turn that off (`0x81` clear
-  mappings, `0x87` trackpad modes to none) and sends `0x85` and `0x8e` to
-  turn it back on when passthrough stops. This is the only thing the viewer
-  ever writes to the real controller. It is based on the SDL and Linux
-  sources and has not been tried on a Deck.
-- On the host, what Steam does with the controller is visible with
-  `journalctl --user -u tailremote-host.service | grep steamdeck`: which
-  backend was used, and when the controller stops, how many control
-  requests and Steam commands it saw. A Steam that never talks to it shows
-  `0 command(s)`.
-
-### Stream statistics and stall diagnosis
-
-- In the viewer, `window.__trStats()` resolves to the current numbers
-  (resolution, codec, frame rate, bitrate, jitter, jitter-buffer and decode
-  time, round trip, loss, and what the host reports: capture and encode
-  frame rate, bitrate against target, encoder errors and resets, how long an
-  encoder or send call has been blocked, how long since the last capture
-  frame). `?hud=1` on the viewer URL draws the same on screen once a second.
-- The host writes `stream <encoder> WxH: captured N fps, encoded N fps, N
-  kbit/s ...` to its journal every ten seconds while a viewer is connected,
-  and a line of its own when an encoder or network-send call has not
-  returned for three seconds, when the capture has sent nothing for fifteen
-  seconds (with the PipeWire stream state), and on every PipeWire stream
-  state change.
-- Frame rate falling after half a minute: the sender drops a packet that
-  waited too long and then needs a whole new keyframe, which is bigger and
-  causes the next drops. The host now starts at 12 Mbit/s (a higher start
-  overran slow paths), waits at least one second between keyframes it is
-  asked for, and counts the dropped packets (`senderDrops` in the stats,
-  "sender dropped N packets" in the journal line). This is a fix from
-  reading the code, not from reproducing the drop here.
-- If the capture keeps offering frames and the encoder gives none for six
-  seconds, the host recreates the encoder. A stream that sat at a handful of
-  encoded frames while the screen changed has not been reproduced here
-  (no NVIDIA machine); these lines say which stage stops: capture, encoder
-  or network.
+- In the viewer, press **Deck** (it appears once the Deck's controls have
+  been used) and pick the Steam Deck controller in Chrome's list. Chrome
+  remembers it; later connections reopen it without asking. While it is
+  on, the Xbox-style copy of the Deck's controls is not sent, so games do
+  not see two controllers. Press **Deck** again to stop.
 
 ## Wayland vs X11 at a glance
 

@@ -45,7 +45,6 @@ export TR_ORACLE_LOG="$WORK/oracle.jsonl"
 export TR_TOKEN="e2etok"
 export TR_URL="http://127.0.0.1:7442"
 HOSTLOG="$WORK/host.log"
-export TR_HOSTLOG="$HOSTLOG"
 
 if [[ "${TR_SESSION:-gnome}" == kde && -z "${TR_KDE_NO_PREAUTH:-}" ]]; then
   # Pre-authorize remote desktop for app id "tailremote" the way KRdp
@@ -78,7 +77,7 @@ start_host() {
   [[ -f "$TR_HOME/.config/tailremote/settings.json" ]] || \
     printf '{"autoVirtualDisplay":%s}\n' "${TR_AUTO_VD:-false}" > "$TR_HOME/.config/tailremote/settings.json"
   HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_HOME/.config" PATH="$WORK/fakebin:$PATH" TAILREMOTE_STEAM_LAUNCH_GAP_MS=1000 \
-    TAILREMOTE_STREAM_LOG_MS=3000 TAILREMOTE_DEBUG_INPUT=1 "$BIN" up --direct --token "$TR_TOKEN" --no-serve --port 7442 --web-dir "$ROOT/web" >>"$HOSTLOG" 2>&1 &
+    TAILREMOTE_DEBUG_INPUT=1 "$BIN" up --direct --token "$TR_TOKEN" --no-serve --port 7442 --web-dir "$ROOT/web" >>"$HOSTLOG" 2>&1 &
   echo $! >"$WORK/host.pid"
   for _ in $(seq 1 50); do
     curl -fs -o /dev/null -H "Cookie: tr_auth=$TR_TOKEN" "$TR_URL/api/status" && return 0
@@ -138,18 +137,6 @@ if [[ "${TR_GRANT_UINPUT:-}" == 1 ]] && sudo -n true 2>/dev/null; then
     echo "# could not grant /dev/uinput (setfacl from package acl): gamepad checks skipped"
   export TR_EVDEV_READ_CMD="sudo -n python3 $HERE/evdev_read.py"
   # Steam Deck passthrough: /dev/uhid, and a hidraw client playing Steam.
-  # The real setup command: vhci-hcd (a virtual USB Steam Deck) and /dev/uhid.
-  # The virtual USB device needs the kernel's USB HID driver to make a hidraw node (CI kernels
-  # may not ship it); without it the uhid fallback is what gets tested.
-  if sudo -n "$BIN" setup-controller --user "$(id -un)" >/dev/null 2>&1 && sudo -n modprobe usbhid 2>/dev/null \
-     && { sudo -n modprobe hid-generic 2>/dev/null; sudo -n modprobe hid-steam 2>/dev/null; true; } \
-     &&
-     [[ -d /sys/bus/usb/drivers/usbhid ]]; then
-    export TR_EXPECT_USB_DECK=1
-  else
-    export TAILREMOTE_DECK_BACKEND=uhid
-    echo "# no vhci-hcd or usbhid on this kernel: the uhid fallback is tested instead"
-  fi
   sudo -n modprobe uhid 2>/dev/null || true
   sudo -n setfacl -m "u:$(id -un):rw" /dev/uhid 2>/dev/null || true
   export TR_HIDRAW_PROBE_CMD="sudo -n python3 $HERE/hidraw_deck_probe.py"

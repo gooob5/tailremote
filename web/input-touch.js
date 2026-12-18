@@ -203,37 +203,6 @@ export function installTouchInput({
     clearTimeout(holdTimer);
   }
 
-  // A browser that reports no touch points (Chrome under gamescope on a Steam Deck)
-  // still delivers a tap as a pointer event; without touch events at all, map it
-  // like a direct touch: move to the finger, press, release where it lifts.
-  let sawTouchEvents = false;
-  let tapPointer = null;
-  stage.addEventListener('touchstart', () => { sawTouchEvents = true; }, { capture: true, passive: true });
-  stage.addEventListener('pointerdown', (event) => {
-    if (!touchViewer || sawTouchEvents || event.pointerType !== 'touch' || mode() !== 'direct' || !zoom.frame) return;
-    const target = pointAt(event.clientX, event.clientY);
-    if (!target) return;
-    if (event.cancelable) event.preventDefault();
-    state.pos = target;
-    tapPointer = event.pointerId;
-    stage.focus?.({ preventScroll: true });
-    pointer('move', 0, modifiers());
-    pointer('down', 0, modifiers());
-  });
-  stage.addEventListener('pointermove', (event) => {
-    if (tapPointer === null || event.pointerId !== tapPointer) return;
-    state.pos = pointAt(event.clientX, event.clientY, true) || state.pos;
-    pointer('move', 0, modifiers());
-  });
-  const endTap = (event) => {
-    if (tapPointer === null || event.pointerId !== tapPointer) return;
-    tapPointer = null;
-    state.pos = pointAt(event.clientX, event.clientY, true) || state.pos;
-    pointer('up', 0, modifiers());
-  };
-  stage.addEventListener('pointerup', endTap);
-  stage.addEventListener('pointercancel', endTap);
-
   stage.addEventListener(
     'touchstart',
     (event) => {

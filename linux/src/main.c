@@ -18,9 +18,7 @@
 #include <stdbool.h>
 #include "host/tr_update.h"
 #include "host/tr_steam.h"
-#include "input/tr_steamdeck.h"
 #include "tr_settings.h"
-#include "tr_setup_controller.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,9 +80,6 @@ static void print_help(void) {
         "  tailremote set steam-on-connect on|off\n"
         "                              Open Steam Big Picture when the first viewer connects\n"
         "                              (default off; a viewer can ask with ?steam=1 instead)\n"
-        "  sudo tailremote setup-controller\n"
-        "                              One-time root setup for Steam Deck controller passthrough\n"
-        "                              (virtual USB host controller and /dev/uhid for your user)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -285,12 +280,6 @@ static void print_local_diagnostics(void) {
                sk == TR_STEAM_NATIVE ? "installed" : sk == TR_STEAM_FLATPAK ? "installed (Flatpak)" : "not found",
                tr_settings_load_steam_on_connect() ? "on" : "off (tailremote set steam-on-connect on)");
     }
-
-    printf("Controller: Steam Deck passthrough %s%s\n",
-           tr_steamdeck_available() ? "ready, via " : "not set up",
-           tr_steamdeck_available() ? (strcmp(tr_steamdeck_backend(), "usb") == 0 ? "a virtual USB device"
-                                                                                  : "/dev/uhid (no USB interface number; run: sudo tailremote setup-controller)")
-                                    : " (run: sudo tailremote setup-controller)");
 
     const char *render_state = "none";
     struct stat st;
@@ -781,9 +770,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: tailremote set auto-virtual-display on|off\n"
                         "       tailremote set steam-on-connect on|off\n");
         return 2;
-    }
-    if (strcmp(argv[1], "setup-controller") == 0) {
-        return tr_setup_controller_cli(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "update") == 0) {
         bool check_only = argc > 2 && strcmp(argv[2], "--check") == 0;

@@ -265,7 +265,7 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
         uint64_t disc = atomic_load(&s->disconnected_ms);
         bool expired = false;
         if (disc > 0) {
-            expired = (now >= disc && (now - disc) >= (s->game_session ? TR_GAME_REAP_DISCONN_MS : TR_SESSION_REAP_DISCONN_MS));
+            expired = (now >= disc && (now - disc) >= (host->game_active ? TR_GAME_REAP_DISCONN_MS : TR_SESSION_REAP_DISCONN_MS));
         } else {
             expired = (now >= s->created_ms && (now - s->created_ms) >= TR_SESSION_CONNECT_TIMEOUT_MS);
         }

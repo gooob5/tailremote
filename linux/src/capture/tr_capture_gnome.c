@@ -226,16 +226,6 @@ static void gcap_request_settle(void *impl) {
     pthread_mutex_unlock(&g->mu);
 }
 
-static bool gcap_get_stats(void *impl, tr_capture_stats_t *out) {
-    gcap_t *g = (gcap_t *)impl;
-    bool ok = false;
-    if (!g) return false;
-    pthread_mutex_lock(&g->mu);
-    if (g->video) ok = tr_pw_video_get_stats(g->video, out);
-    pthread_mutex_unlock(&g->mu);
-    return ok;
-}
-
 static void gcap_destroy(void *impl) {
     gcap_t *g = (gcap_t *)impl;
     if (!g) return;
@@ -252,7 +242,6 @@ static const tr_capture_alt_ops_t k_gnome_capture = {
     .stop = gcap_stop,
     .set_show_cursor = gcap_set_show_cursor,
     .request_settle = gcap_request_settle,
-    .get_stats = gcap_get_stats,
     .destroy = gcap_destroy,
 };
 
