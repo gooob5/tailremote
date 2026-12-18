@@ -16,6 +16,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
+#include "host/tr_update.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +71,7 @@ static void print_help(void) {
         "  tailremote up [options]     Start the TailRemote host server\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
         "  tailremote copy [--type M]  Put stdin on the desktop clipboard (GNOME, X11; wl-copy elsewhere)\n"
+        "  tailremote update [--check] Update to the latest release (checks the package's SHA-256)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -720,6 +722,14 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "copy") == 0) {
         return tr_cmd_copy(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "update") == 0) {
+        bool check_only = argc > 2 && strcmp(argv[2], "--check") == 0;
+        if (argc > 2 && !check_only) {
+            fprintf(stderr, "Usage: tailremote update [--check]\n");
+            return 2;
+        }
+        return tr_update_cli(TAILREMOTE_VERSION, check_only);
     }
     fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
     print_help();

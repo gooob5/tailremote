@@ -435,7 +435,9 @@ static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     if (notify_ver[0]) {
         char body[192];
         snprintf(body, sizeof(body),
-                 "TailRemote v%s is available. Click Update in the TailRemote panel to upgrade.",
+                 tr_update_pkg_format() == TR_PKG_DEB
+                     ? "TailRemote v%s is available. Run 'tailremote update' or click Update in the TailRemote panel."
+                     : "TailRemote v%s is available. Click Update in the TailRemote panel to upgrade.",
                  notify_ver);
         (void)tr_omarchy_notify("TailRemote update available", body);
     }

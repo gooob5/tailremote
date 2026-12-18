@@ -38,7 +38,7 @@ and native Debian packaging alongside the existing code.
 | Packaging | debhelper 13 package, a `graphical-session.target` user unit, a man page, lintian-clean, a lifecycle test. |
 | Install | `install-ubuntu.sh`: release asset, checksum-verified, apt-installed. |
 | Release | `ubuntu-packages.yml`: four packages, wired into `release.yml`. `release-ubuntu.yml` publishes Ubuntu-only releases. |
-| Updates | `apt` update command, accepting only trusted upstream URLs; per-release manifest keys. |
+| Updates | `tailremote update`: manifest package for this Ubuntu release, SHA-256 verified, installed with apt. Per-release manifest keys. A build can follow a fork's releases instead (`TAILREMOTE_UPDATE_REPO`). |
 
 KDE Plasma Wayland backend details:
 - The handshake runs off the request path, so the display list never waits
@@ -84,7 +84,7 @@ The upstream test suites still pass unchanged.
 | Clipboard push | Only while a viewer is connected. The first sample after connecting is only a baseline, so connecting never overwrites the viewer's clipboard. Text is limited to 2 MiB and must be valid UTF-8 (no NUL). |
 | File download | Covered by existing API authentication (Tailscale identity, or the Direct-mode token/cookie). 128-bit `getrandom` tokens, compared in constant time; only the 8 most recent offers are valid; the path must still be a regular file; `Content-Disposition` per RFC 6266/5987; `X-Frame-Options: DENY`; `no-store`. Only files the desktop user copied are offered. |
 | Uploads | The existing traversal protection is kept (verified by e2e). xdg-user-dirs entries are rejected if they are relative, `$HOME` alone, or contain `..`. |
-| Updates | `.deb` URLs must come from the upstream GitHub release or `dl.tailremote.com`. There are no guessed asset names, and URLs containing shell metacharacters are rejected. |
+| Updates | A `.deb` must come from the release downloads of the build's update repository: upstream's GitHub releases or `dl.tailremote.com` by default, or only the fork's GitHub releases in a fork build. Its SHA-256 must match the manifest, or nothing is installed; a manifest without a SHA-256 is refused. There are no guessed asset names, and URLs with shell metacharacters are rejected. Downloads are HTTPS only, redirects included. |
 | Installer | HTTPS only (unless explicitly overridden for testing); SHA256 checked against the release's `SHA256SUMS.txt`; aborts on mismatch. |
 
 ## Known issues

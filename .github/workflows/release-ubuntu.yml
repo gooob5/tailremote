@@ -62,6 +62,11 @@ jobs:
           sed "s|@REPO@|${REPO}|g" ../linux/packaging/ubuntu/install.sh > install-ubuntu.sh
           sha256sum tailremote-*.deb install-ubuntu.sh > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          # Update manifest for in-app updates of packages built here.
+          node ../scripts/generate-latest-json.mjs --version "$VERSION" --repo "$REPO" \
+            --artifacts-dir . --output latest.json --partial --r2-base none \
+            --notes "TailRemote $VERSION for Ubuntu"
+          cat latest.json
 
       - name: Create GitHub release
         shell: bash
@@ -105,7 +110,7 @@ jobs:
 
           Then: \`sudo apt install ./tailremote-ubuntu*.deb\` and \`systemctl --user enable --now tailremote-host.service\`.
 
-          To update, run the install command again. Check downloads with \`SHA256SUMS.txt\`. Guide: [docs/ubuntu/UBUNTU.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/ubuntu/UBUNTU.md).
+          To update later: \`tailremote update\` (or Update in the panel). Check downloads with \`SHA256SUMS.txt\`. Guide: [docs/ubuntu/UBUNTU.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/ubuntu/UBUNTU.md).
           EOF
             gh release create "$TAG" release-artifacts/* --title "TailRemote ${TAG} (Ubuntu)" \
               --target "$GITHUB_SHA" --notes-file notes.md "$FLAG"
@@ -117,3 +122,4 @@ jobs:
             release-artifacts/tailremote-*.deb
             release-artifacts/install-ubuntu.sh
             release-artifacts/SHA256SUMS.txt
+            release-artifacts/latest.json

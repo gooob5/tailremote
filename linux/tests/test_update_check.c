@@ -1,4 +1,7 @@
 #include "host/tr_update.h"
+
+/* Release base of the repository updates come from (upstream or a fork build). */
+#define TR_GH "https://github.com/" TR_UPDATE_REPO "/releases/"
 #include "panel/tr_panel_view.h"
 
 #include <arpa/inet.h>
@@ -91,7 +94,7 @@ static void test_manifest_parsing(void) {
         "  \"platforms\": {"
         "    \"linux-arch-x86_64\": {"
         "      \"version\": \"2.2.0\","
-        "      \"urls\": [\"https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst\"],"
+        "      \"urls\": [\"" TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst\"],"
         "      \"sha256\": \"0123456789abcdef\""
         "    }"
         "  }"
@@ -101,8 +104,8 @@ static void test_manifest_parsing(void) {
     CHECK(strcmp(info.current, "2.1.0") == 0);
     CHECK(strcmp(info.latest, "2.2.0") == 0);
     CHECK(strcmp(info.notes, "Linux update notifications and bug fixes.") == 0);
-    CHECK(strcmp(info.release_url, "https://github.com/LewisOrton/tailremote/releases/tag/v2.2.0") == 0);
-    CHECK(strcmp(info.pkg_url, "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst") == 0);
+    CHECK(strcmp(info.release_url, TR_GH "tag/v2.2.0") == 0);
+    CHECK(strcmp(info.pkg_url, TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst") == 0);
 
     /* Up-to-date and downgrade cases */
     CHECK(tr_update_parse_manifest(full_json, strlen(full_json), "2.2.0", &info));
@@ -132,7 +135,7 @@ static void test_manifest_parsing(void) {
         "{\"version\":\"2.2.0\",\"releaseUrl\":\"javascript:alert(1)\"}";
     CHECK(tr_update_parse_manifest(unsafe_url_json, strlen(unsafe_url_json), "2.1.0", &info));
     CHECK(info.available == true);
-    CHECK(strcmp(info.release_url, "https://github.com/LewisOrton/tailremote/releases/tag/v2.2.0") == 0);
+    CHECK(strcmp(info.release_url, TR_GH "tag/v2.2.0") == 0);
 
     /* Malformed JSON & invalid manifests */
     CHECK(!tr_update_parse_manifest("", 0, "2.1.0", &info));
@@ -149,19 +152,19 @@ static void test_command_formatting(void) {
     /* Trusted GitHub pkg URL is preserved and single-quoted */
     CHECK(tr_update_format_command(
         "2.2.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1",
+        TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1",
         cmd, sizeof(cmd)));
-    CHECK(strstr(cmd, "sudo pacman -U 'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1'") != NULL);
+    CHECK(strstr(cmd, "sudo pacman -U '" TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1'") != NULL);
     CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
 
     /* Single quote in pkg URL is rejected and falls back to canonical GitHub URL */
-    CHECK(!tr_update_is_safe_url("https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/a'b.pkg.tar.zst"));
+    CHECK(!tr_update_is_safe_url(TR_GH "download/v2.2.0/a'b.pkg.tar.zst"));
     CHECK(tr_update_format_command(
         "2.2.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/a'b.pkg.tar.zst",
+        TR_GH "download/v2.2.0/a'b.pkg.tar.zst",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "a'b") == NULL);
-    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
+    CHECK(strstr(cmd, "'" TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
 
     /* Untrusted / shell-injection pkg URL falls back to canonical GitHub URL */
     CHECK(tr_update_format_command(
@@ -169,7 +172,7 @@ static void test_command_formatting(void) {
         "https://evil.example.com/pkg;rm -rf /",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "evil.example.com") == NULL);
-    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
+    CHECK(strstr(cmd, "'" TR_GH "download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
 
     /* Invalid version fails */
     CHECK(!tr_update_format_command("2.2.0;id", NULL, cmd, sizeof(cmd)));
@@ -364,8 +367,8 @@ static void test_deb_format(void) {
     char json[1024];
     snprintf(json, sizeof(json),
              "{\"version\":\"2.1.0\",\"platforms\":{"
-             "\"linux-arch-x86_64\":{\"version\":\"2.9.0\",\"url\":\"https://github.com/LewisOrton/tailremote/releases/download/v2.9.0/a.pkg.tar.zst\"},"
-             "\"%s\":{\"version\":\"2.3.0\",\"urls\":[\"https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_x.deb\"]}}}",
+             "\"linux-arch-x86_64\":{\"version\":\"2.9.0\",\"url\":\"" TR_GH "download/v2.9.0/a.pkg.tar.zst\"},"
+             "\"%s\":{\"version\":\"2.3.0\",\"urls\":[\"" TR_GH "download/v2.3.0/tailremote_2.3.0_x.deb\"]}}}",
              key);
     /* DEB picks its own platform entry, not the Arch one. */
     CHECK(tr_update_parse_manifest_for(TR_PKG_DEB, json, strlen(json), "2.2.0", &info));
@@ -384,25 +387,58 @@ static void test_deb_format(void) {
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0", NULL, cmd, sizeof(cmd)));
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0", "https://evil.example/tailremote.deb", cmd, sizeof(cmd)));
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/x.pkg.tar.zst", cmd, sizeof(cmd)));
+        TR_GH "download/v2.3.0/x.pkg.tar.zst", cmd, sizeof(cmd)));
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/x';rm -rf ~;'.deb", cmd, sizeof(cmd)));
+        TR_GH "download/v2.3.0/x';rm -rf ~;'.deb", cmd, sizeof(cmd)));
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "not-semver",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/t.deb", cmd, sizeof(cmd)));
+        TR_GH "download/v2.3.0/t.deb", cmd, sizeof(cmd)));
     CHECK(tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb", cmd, sizeof(cmd)));
-    CHECK(strstr(cmd, "sudo apt-get install -y \"$d/tailremote.deb\"") != NULL);
-    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb'") != NULL);
-    CHECK(strstr(cmd, "pacman") == NULL);
-    CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+        TR_GH "download/v2.3.0/tailremote_2.3.0_amd64.deb", cmd, sizeof(cmd)));
+    /* The command re-reads the manifest and verifies the SHA-256 itself. */
+    CHECK(strcmp(cmd, "tailremote update") == 0);
     /* Too-small buffer fails cleanly. */
-    char small[32];
+    char small[8];
     CHECK(!tr_update_format_command_for(TR_PKG_DEB, "2.3.0",
-        "https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/tailremote_2.3.0_amd64.deb", small, sizeof(small)));
+        TR_GH "download/v2.3.0/tailremote_2.3.0_amd64.deb", small, sizeof(small)));
+
+    /* SHA-256: 64 hex digits, normalized to lowercase; anything else is dropped. */
+    char sj[1024];
+    snprintf(sj, sizeof(sj),
+             "{\"version\":\"2.3.0\",\"platforms\":{\"%s\":{\"version\":\"2.3.0\","
+             "\"urls\":[\"" TR_GH "download/v2.3.0/t.deb\"],"
+             "\"sha256\":\"ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789\"}}}", key);
+    CHECK(tr_update_parse_manifest_for(TR_PKG_DEB, sj, strlen(sj), "2.2.0", &info));
+    CHECK(strcmp(info.pkg_sha256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789") == 0);
+    snprintf(sj, sizeof(sj),
+             "{\"version\":\"2.3.0\",\"platforms\":{\"%s\":{\"version\":\"2.3.0\","
+             "\"url\":\"" TR_GH "download/v2.3.0/t.deb\","
+             "\"sha256\":\"abc;rm\"}}}", key);
+    CHECK(tr_update_parse_manifest_for(TR_PKG_DEB, sj, strlen(sj), "2.2.0", &info));
+    CHECK(info.pkg_sha256[0] == '\0');
+}
+
+static void test_update_source(void) {
+#if defined(TR_UPDATE_FORK)
+    /* A fork build reads its own manifest and trusts only its own releases. */
+    CHECK(strcmp(TR_UPDATE_DEFAULT_URL,
+                 "https://github.com/" TR_UPDATE_REPO "/releases/latest/download/latest.json") == 0);
+    CHECK(tr_update_is_trusted_pkg_url("https://github.com/" TR_UPDATE_REPO "/releases/download/v2.3.0/t.deb"));
+    CHECK(!tr_update_is_trusted_pkg_url("https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/t.deb"));
+    CHECK(!tr_update_is_trusted_pkg_url("https://dl.tailremote.com/releases/v2.3.0/t.deb"));
+    CHECK(!tr_update_is_trusted_pkg_url("https://github.com/" TR_UPDATE_REPO "-evil/releases/download/v2.3.0/t.deb"));
+#else
+    CHECK(strcmp(TR_UPDATE_DEFAULT_URL, "https://updates.tailremote.com/latest.json") == 0);
+    CHECK(tr_update_is_trusted_pkg_url("https://github.com/LewisOrton/tailremote/releases/download/v2.3.0/t.deb"));
+    CHECK(tr_update_is_trusted_pkg_url("https://dl.tailremote.com/releases/v2.3.0/t.deb"));
+    CHECK(!tr_update_is_trusted_pkg_url("https://github.com/gooob5/tailremote/releases/download/v2.3.0/t.deb"));
+    CHECK(!tr_update_is_trusted_pkg_url("https://github.com/LewisOrton/tailremote-evil/releases/download/v2.3.0/t.deb"));
+#endif
+    CHECK(!tr_update_is_trusted_pkg_url("http://github.com/" TR_UPDATE_REPO "/releases/download/v2.3.0/t.deb"));
 }
 
 int main(void) {
     test_deb_format();
+    test_update_source();
     test_semver_comparisons();
     test_manifest_parsing();
     test_command_formatting();

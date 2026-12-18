@@ -36,6 +36,16 @@ Read standard input and own the desktop clipboard with it (GNOME). Other
 desktops use
 .BR wl\-copy (1).
 .TP
+.BR update " [" \-\-check ]
+Check for a newer release. Without
+.BR \-\-check ,
+download the package for this Ubuntu release, verify its SHA\-256 against
+the update manifest, install it with
+.BR apt\-get (8)
+(through
+.BR sudo (8))
+and restart the user service.
+.TP
 .BR \-\-version ", " \-v
 Print the version.
 .TP
