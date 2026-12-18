@@ -1,4 +1,4 @@
-export const I18N_VERSION = '71447acfe6fd';
+export const I18N_VERSION = '71242e296a8d';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -81,6 +81,9 @@ const EN_DICT = {
   "toolbar.unmute": "Unmute remote sound",
   "toolbar.mouse": "Mouse",
   "toolbar.mouseAria": "Toggle mouse buttons",
+  "toolbar.game": "Game",
+  "toolbar.gameAria": "Game mode: capture mouse and keyboard",
+  "toolbar.gameTitle": "Game mode: raw mouse and all keys go to the host. Hold Esc to leave.",
   "toolbar.keys": "Keys",
   "toolbar.fullscreen": "Full screen",
   "toolbar.exitFullscreen": "Exit full screen",

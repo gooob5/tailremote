@@ -128,9 +128,11 @@ await ctx.addInitScript(() => {
   Object.setPrototypeOf(window.RTCPeerConnection, Orig);
   // Record host -> viewer data-channel messages (clipboard push etc.).
   window.__trDcMsgs = [];
+  window.__trDcs = [];
   const origCreate = Orig.prototype.createDataChannel;
   Orig.prototype.createDataChannel = function (...a) {
     const dc = origCreate.apply(this, a);
+    window.__trDcs.push(dc);
     dc.addEventListener('message', (e) => {
       try { if (typeof e.data === 'string') window.__trDcMsgs.push(JSON.parse(e.data)); } catch {}
     });
@@ -247,6 +249,111 @@ if (ORACLE) {
   check(ev.some((e) => e.ev === 'keydown' && e.keyval === 'b' && (e.state & 4)), 'Ctrl+B delivered with Control');
   const downs = ev.filter((e) => e.ev === 'keydown').length, ups = ev.filter((e) => e.ev === 'keyup').length;
   check(downs === ups, 'no stuck keys (downs == ups)', `${downs}/${ups}`);
+}
+
+// ---- 2a. game input: raw relative motion and position-free buttons ----
+// Frames as web/input-sender.js sends them in game mode (pointer lock), put
+// on the viewer's own input channel.
+if (ORACLE && status?.relativePointer) {
+  const sendFrame = (bytes, label = 'input') => page.evaluate(({ bytes, label }) => {
+    const dc = window.__trDcs.find((d) => d.label === label && d.readyState === 'open');
+    if (!dc) return false;
+    dc.send(new Uint8Array(bytes));
+    return true;
+  }, { bytes, label });
+  const le16 = (n) => [n & 0xff, (n >> 8) & 0xff];
+  const start = oracleEvents().length;
+  const ex = Math.round((primary?.width || 0) * 0.5), ey = Math.round((primary?.height || 0) * 0.5);
+  const sent = await sendFrame([0x40, 0, ...le16(30), ...le16(20)]);
+  await sendFrame([0x40, 0, ...le16(-10), ...le16(0)]);
+  await sleep(400);
+  await sendFrame([0x41, 1, 1]); // middle button down, no move
+  await sendFrame([0x41, 1, 0]);
+  await sleep(400);
+  const ev = oracleEvents().slice(start);
+  const mot = ev.filter((e) => e.ev === 'motion').pop();
+  check(sent && mot && Math.abs(mot.x - (ex + 20)) <= 2 && Math.abs(mot.y - (ey + 20)) <= 2,
+    'relative motion moves the pointer by the sent deltas', mot ? `got ${mot.x},${mot.y} want ${ex + 20},${ey + 20}` : 'no motion');
+  const mid = ev.filter((e) => (e.ev === 'press' || e.ev === 'release') && e.button === 2);
+  // (The oracle logs every press twice, absolute clicks too, so count pairs.)
+  const presses = mid.filter((e) => e.ev === 'press').length, releases = mid.length - presses;
+  check(presses > 0 && presses === releases && mid.every((e) => Math.abs(e.x - (ex + 20)) <= 2 && Math.abs(e.y - (ey + 20)) <= 2),
+    'game button press and release, pointer not moved', JSON.stringify(mid));
+  // Back to the centre for the checks below.
+  await sendFrame([0x40, 0, ...le16(-20), ...le16(-20)]);
+} else if (ORACLE) {
+  console.log(`# relative pointer not offered by this backend (${status?.desktopBackend})`);
+}
+
+// ---- 2a''. game mode in the viewer: Game button, pointer lock, mouse -> relative ----
+if (ORACLE && status?.relativePointer) {
+  const shown = await page.evaluate(() => !document.getElementById('gameButton').hidden);
+  check(shown, 'Game button offered');
+  await page.locator('#gameButton').click({ force: true });
+  const lockedNow = await waitFor(() => page.evaluate(() => document.pointerLockElement?.id === 'stage'), 3000);
+  if (lockedNow) {
+    const start = oracleEvents().length;
+    const before = oracleEvents().filter((e) => e.ev === 'motion').pop();
+    // Under pointer lock Chromium reports movementX/Y from these moves.
+    const vp = page.viewportSize();
+    await page.mouse.move(vp.width / 2, vp.height / 2);
+    await page.mouse.move(vp.width / 2 + 40, vp.height / 2 + 25, { steps: 4 });
+    await sleep(500);
+    const after = oracleEvents().slice(start).filter((e) => e.ev === 'motion').pop();
+    check(after && before && after.x !== before.x, 'mouse moves under pointer lock reach the host as motion',
+      after ? `${before?.x},${before?.y} -> ${after.x},${after.y}` : 'no motion');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await page.evaluate(() => document.exitPointerLock());
+    await page.locator('#gameButton').click({ force: true }).catch(() => {});
+    await sleep(300);
+    const off = await page.evaluate(() => document.getElementById('gameButton').getAttribute('aria-pressed'));
+    check(off === 'false', 'game mode off again', off);
+  } else {
+    console.log('# pointer lock not granted in this browser session; viewer game mode not exercised');
+  }
+  if (await page.evaluate(() => !!document.fullscreenElement)) await page.evaluate(() => document.exitFullscreen());
+}
+
+// ---- 2a'. gamepad: a viewer pad becomes an Xbox 360 evdev device on the host ----
+if (status?.gamepads) {
+  const frame = (buttons, lx) => [0x42, 0, buttons & 0xff, (buttons >> 8) & 0xff, (buttons >> 16) & 0xff, 0,
+    lx & 0xff, (lx >> 8) & 0xff, 0, 0, 0, 0, 0, 0, 0, 255];
+  const send = (b) => page.evaluate((b) => {
+    const dc = window.__trDcs.find((d) => d.label === 'mouse' && d.readyState === 'open') ||
+      window.__trDcs.find((d) => d.label === 'input' && d.readyState === 'open');
+    dc?.send(new Uint8Array(b));
+    return !!dc;
+  }, b);
+  await send(frame(0, 0));
+  const dev = await waitFor(() => {
+    const txt = fs.readFileSync('/proc/bus/input/devices', 'utf8');
+    const block = txt.split('\n\n').find((b) => b.includes('TailRemote Gamepad 1'));
+    return block || null;
+  }, 3000);
+  check(dev && /Vendor=045e Product=028e/.test(dev), 'gamepad appears as an Xbox 360 controller',
+    dev ? dev.split('\n')[0] : 'no device');
+  const evdev = dev?.match(/event(\d+)/)?.[0];
+  if (evdev && process.env.TR_EVDEV_READ_CMD) {
+    // Read the device's events (root-only node) while pressing A and moving the stick.
+    const reader = execSync(`${process.env.TR_EVDEV_READ_CMD} /dev/input/${evdev} 1.5 >${os.tmpdir()}/tr-evdev.json 2>&1 & echo $!`).toString().trim();
+    await sleep(300);
+    await send(frame(1, 16000));
+    await sleep(100);
+    await send(frame(0, 0));
+    await sleep(1500);
+    const got = fs.readFileSync(`${os.tmpdir()}/tr-evdev.json`, 'utf8');
+    void reader;
+    check(/"code": 304, "value": 1/.test(got) && /"code": 304, "value": 0/.test(got), 'gamepad A press and release (BTN_SOUTH)', got.slice(0, 200));
+    check(/"type": 3, "code": 0, "value": 16000/.test(got), 'gamepad left stick X', '');
+  }
+  // Disconnect: the device goes away.
+  await page.evaluate(() => window.__trDcs.find((d) => d.label === 'input' && d.readyState === 'open')
+    ?.send(JSON.stringify({ type: 'gamepad-off', index: 0 })));
+  const gone = await waitFor(() => !fs.readFileSync('/proc/bus/input/devices', 'utf8').includes('TailRemote Gamepad 1'), 3000);
+  check(gone, 'gamepad removed on gamepad-off');
+} else {
+  console.log('# gamepads not offered (no writable /dev/uinput)');
 }
 
 // ---- 2b. audio: a tone played on the host reaches the viewer ----

@@ -57,6 +57,9 @@ E2E counts differ between rows because the checks are conditional:
 | Audio (Opus; host tone reaches the viewer) | E2E | E2E | E2E | E2E |
 | Virtual displays (create, stream, delete) | E2E | No | No | No |
 | Automatic virtual display: real monitors off, exact layout restore, recovery after a crash | E2E (two monitors, one rotated) | No | No | No |
+| Game input: raw relative mouse, position-free buttons | E2E (host side, WebRTC frames) | E2E in CI (same Mutter path) | Not run (portal NotifyPointerMotion; manual job) | E2E (KWin X11, XTest) |
+| Gamepads as Xbox 360 pads (uinput) | E2E (evdev device, A button, left stick, removal) | E2E in CI | Same code, not run | E2E (device appears and is removed) |
+| Viewer game mode (Game button, pointer lock, keyboard lock) | Button offered (E2E); lock path unit-tested only: headless Chromium does not grant pointer lock | Same | Same | Same |
 | Reconnect after browser reload | E2E | E2E | E2E | E2E |
 | Recover after host restart | E2E | E2E | E2E | E2E |
 | Multiple monitors | Layout save and restore with two headless monitors (E2E); real hardware not verified | Not verified | Not verified | Not verified |

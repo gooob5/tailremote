@@ -233,6 +233,43 @@ Cinnamon and others.
 - With several monitors, each RandR monitor is a separate display in the
   viewer.
 
+## Games
+
+The viewer has a **Game** button (toolbar, on Linux hosts with GNOME, KDE
+Plasma Wayland or X11). Game mode goes full screen, locks the pointer and
+sends raw, unaccelerated mouse motion, so games that turn the camera with
+the mouse work. In full screen every key reaches the host, Esc included;
+hold Esc to leave game mode. While it is on, the host draws its own cursor
+into the stream, so launchers and menus still show one.
+
+**Gamepads** connected to the viewing device (an Xbox or PlayStation pad, or
+a Steam Deck's own controls) reach the host as Xbox 360 controllers, which
+Steam and most games map without setup. The host needs write access to
+`/dev/uinput`. Installing Steam (or the `steam-devices` package) grants this
+to the logged-in user, without root. Check it with:
+
+```bash
+test -w /dev/uinput && echo "gamepads: ok"
+```
+
+The host's `/api/status` reports `gamepads: true` when it can create them.
+
+**Steam Deck (or any SteamOS/Bazzite handheld) as the viewer:** nothing is
+installed on the Deck. Open the host's TailRemote URL in Chrome (Desktop
+Mode, or add Chrome to Steam as a non-Steam game for Game Mode). With the
+automatic virtual display (above) the host renders at the Deck's own
+1280x800 and, on GNOME 50, its refresh rate (90 Hz on the OLED model).
+For Chrome (Flatpak) to see the Deck's controls, run this once in a Deck
+terminal:
+
+```bash
+flatpak override --user --filesystem=/run/udev:ro com.google.Chrome
+```
+
+In Game Mode, set the controller layout for Chrome to a gamepad layout;
+the trackpads then still work as a mouse (use the Game button for camera
+control).
+
 ## Wayland vs X11 at a glance
 
 | | GNOME Wayland | GNOME Xorg | Plasma Wayland | Plasma X11 / other Xorg |

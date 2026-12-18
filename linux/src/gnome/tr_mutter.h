@@ -60,6 +60,7 @@ void tr_mutter_session_unref(tr_mutter_session_t *s);
 
 /* Input (fire-and-forget, ordered). Coordinates are stream-logical pixels. */
 int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y);
+int tr_mutter_pointer_rel(tr_mutter_session_t *s, double dx, double dy);
 int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t evdev_button, bool pressed);
 int tr_mutter_pointer_axis(tr_mutter_session_t *s, double dx, double dy, uint32_t flags);
 int tr_mutter_pointer_axis_discrete(tr_mutter_session_t *s, uint32_t axis, int32_t steps);

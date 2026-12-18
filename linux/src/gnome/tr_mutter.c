@@ -581,6 +581,10 @@ int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) {
     }
     return rc;
 }
+int tr_mutter_pointer_rel(tr_mutter_session_t *s, double dx, double dy) {
+    if (!s) return -1;
+    return send_noreply(s, "NotifyPointerMotionRelative", "dd", dx, dy);
+}
 int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t btn, bool pressed) {
     return send_noreply(s, "NotifyPointerButton", "ib", btn, pressed ? 1 : 0);
 }

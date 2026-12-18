@@ -634,6 +634,22 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     pthread_mutex_unlock(&in->lock);
 }
 
+void tr_input_mouse_move_rel(tr_input_t *in, double dx, double dy) {
+    if (!in || !in->alt || !in->alt_ops->mouse_move_rel) return;
+    if (!isfinite(dx) || !isfinite(dy)) return;
+    if (dx > 4096) dx = 4096;
+    if (dx < -4096) dx = -4096;
+    if (dy > 4096) dy = 4096;
+    if (dy < -4096) dy = -4096;
+    if (dx == 0 && dy == 0) return;
+    in->alt_ops->mouse_move_rel(in->alt, dx, dy);
+}
+
+bool tr_input_supports_relative(void) {
+    const tr_input_alt_ops_t *ops = tr_input_alt_active();
+    return ops && ops->mouse_move_rel;
+}
+
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (!in) {
         return;

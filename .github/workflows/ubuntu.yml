@@ -160,6 +160,7 @@ jobs:
         env:
           CHROME: /usr/bin/google-chrome
           TR_EXPECT_BACKEND: gnome
+          TR_GRANT_UINPUT: 1
         run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
 
       - name: Automatic virtual display (two monitors off, exact layout restore, viewer)

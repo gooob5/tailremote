@@ -118,6 +118,16 @@ export BIN ROOT HOSTLOG WORK
 export TR_RESTART_CMD="$WORK/restart.sh"
 export TR_RESULTS="$WORK/results.json"
 
+# Gamepad checks need a writable /dev/uinput (on desktops Steam's udev rule
+# grants it). TR_GRANT_UINPUT=1 (CI, test VMs) grants it to this user for the
+# run with an ACL; reading the created evdev node needs sudo as well.
+if [[ "${TR_GRANT_UINPUT:-}" == 1 ]] && sudo -n true 2>/dev/null; then
+  sudo -n modprobe uinput 2>/dev/null || true
+  sudo -n setfacl -m "u:$(id -un):rw" /dev/uinput 2>/dev/null ||
+    echo "# could not grant /dev/uinput (setfacl from package acl): gamepad checks skipped"
+  export TR_EVDEV_READ_CMD="sudo -n python3 $HERE/evdev_read.py"
+fi
+
 start_host
 set +e
 cp "$HERE/viewer_e2e.mjs" "$PWDIR/.tr_viewer_e2e.mjs"

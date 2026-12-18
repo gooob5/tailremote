@@ -2,6 +2,8 @@
 #include "tr_desktop.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
+#include "tr_input.h"
+#include "input/tr_gamepad.h"
 #include "wol/tr_wol.h"
 
 #include <fcntl.h>
@@ -84,6 +86,10 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", vdisp);
     /* Viewer creates a virtual display at its own size on connect; the real
      * monitors stay off while it is in use (GNOME only). */
+    /* Game input: raw mouse under pointer lock, and gamepads as virtual
+     * Xbox 360 pads (needs a writable /dev/uinput, e.g. from steam-devices). */
+    tr_jb_kv_bool(&jb, "relativePointer", tr_input_supports_relative());
+    tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
     tr_jb_kv_bool(&jb, "autoVirtualDisplay",
                   vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));
