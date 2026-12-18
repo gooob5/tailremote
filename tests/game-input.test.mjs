@@ -88,3 +88,99 @@ test('padState maps the standard layout with a small dead zone', () => {
   const many = padState({ buttons: [...buttons, { pressed: true, value: 1 }], axes: [] });
   assert.equal(many.buttons & ~0x1ffff, 0);
 });
+
+import { installSteamDeck, featureBytes, isDeckReport, isDeckPad } from '../web/steamdeck-hid.js';
+
+function fakeDeck() {
+  const listeners = {};
+  const sent = [];
+  let last = null;
+  return {
+    vendorId: 0x28de,
+    productId: 0x1205,
+    collections: [{ usagePage: 0xffff }],
+    opened: false,
+    sent,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async sendFeatureReport(id, data) { sent.push([id, [...data]]); last = data; },
+    async receiveFeatureReport() {
+      // The real controller answers with the command byte first; hidraw adds a report-ID 0.
+      const out = new Uint8Array(65);
+      out[1] = last[0];
+      out[2] = 0x07;
+      return new DataView(out.buffer);
+    },
+    addEventListener(t, f) { listeners[t] = f; },
+    removeEventListener(t) { delete listeners[t]; },
+    emit(bytes) { listeners.inputreport?.({ data: new DataView(new Uint8Array(bytes).buffer) }); },
+  };
+}
+
+function fakeWin(granted) {
+  return {
+    navigator: {
+      hid: { getDevices: async () => granted, requestDevice: async () => granted, addEventListener() {} },
+      getGamepads: () => [{ id: 'Steam Virtual Gamepad (Vendor: 28de Product: 11ff)', connected: true }],
+    },
+    addEventListener() {},
+  };
+}
+
+test('Steam Deck: a granted controller is opened, announced, and its raw reports forwarded', async () => {
+  const dev = fakeDeck();
+  const out = [];
+  const button = { hidden: true, setAttribute(k, v) { this[k] = v; }, addEventListener() {} };
+  const deck = installSteamDeck({ button, send: (e) => out.push(e), getHost: () => ({ steamDeck: true }), win: fakeWin([dev]) });
+  await deck.refresh();
+  assert.ok(deck.isActive());
+  assert.equal(button.hidden, false);
+  assert.equal(button['aria-pressed'], 'true');
+  // Only read-only queries go to the real controller: attributes and serial.
+  assert.deepEqual(dev.sent.map(([, d]) => d[0]), [0x83, 0xae]);
+  const hello = out.find((e) => e.type === 'steamdeck-hello');
+  assert.ok(hello.attrs.startsWith('8307') && hello.attrs.length === 128, hello.attrs.slice(0, 8));
+  assert.ok(hello.serial.startsWith('ae07'));
+  dev.emit([0x01, 0x00, 0x09, 0x40, ...Array(60).fill(1)]);
+  dev.emit([0x01, 0x00, 0x01, 0x40, ...Array(60).fill(1)]); // not a Deck state report: dropped
+  const reports = out.filter((e) => e.type === 'steamdeck');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].data.length, 64);
+  // A new host session gets the announcement again.
+  await deck.refresh();
+  assert.equal(out.filter((e) => e.type === 'steamdeck-hello').length, 2);
+});
+
+test('Steam Deck: nothing happens on hosts without steamDeck', async () => {
+  const dev = fakeDeck();
+  const out = [];
+  const deck = installSteamDeck({ button: null, send: (e) => out.push(e), getHost: () => ({}), win: fakeWin([dev]) });
+  await deck.refresh();
+  assert.equal(deck.isActive(), false);
+  assert.equal(out.length, 0);
+  assert.equal(dev.opened, false);
+});
+
+test('Steam Deck frames: 0x43 + 64 raw bytes on the unreliable channel', () => {
+  const { rel, unrel, channel, mouseChannel } = channels();
+  const send = inputSender(channel, mouseChannel);
+  const data = new Uint8Array(64).fill(9);
+  data.set([1, 0, 9, 64]);
+  assert.equal(send({ type: 'steamdeck', data }), true);
+  assert.equal(rel.length, 0);
+  assert.equal(unrel[0].length, 65);
+  assert.equal(unrel[0][0], 0x43);
+  assert.deepEqual([...unrel[0].subarray(1, 5)], [1, 0, 9, 64]);
+  assert.equal(send({ type: 'steamdeck', data: new Uint8Array(10) }), false);
+});
+
+test('Steam Deck helpers', () => {
+  assert.ok(isDeckReport(new Uint8Array([1, 0, 9, ...Array(61).fill(0)])));
+  assert.ok(!isDeckReport(new Uint8Array(63)));
+  assert.ok(isDeckPad({ id: 'Steam Virtual Gamepad (Vendor: 28de Product: 11ff)' }));
+  assert.ok(!isDeckPad({ id: 'Xbox Wireless Controller (Vendor: 045e Product: 0b13)' }));
+  const withId = new Uint8Array(65);
+  withId[1] = 0x83;
+  assert.equal(featureBytes(new DataView(withId.buffer))[0], 0x83);
+  assert.equal(featureBytes(new DataView(withId.buffer)).length, 64);
+});

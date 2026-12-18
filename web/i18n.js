@@ -1,4 +1,4 @@
-export const I18N_VERSION = '71242e296a8d';
+export const I18N_VERSION = '4e4404d5cd80';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -84,6 +84,9 @@ const EN_DICT = {
   "toolbar.game": "Game",
   "toolbar.gameAria": "Game mode: capture mouse and keyboard",
   "toolbar.gameTitle": "Game mode: raw mouse and all keys go to the host. Hold Esc to leave.",
+  "toolbar.deck": "Deck",
+  "toolbar.deckAria": "Steam Deck controller passthrough",
+  "toolbar.deckTitle": "Send this Steam Deck's controller to the host as a Steam Deck controller (back buttons, trackpads, gyro)",
   "toolbar.keys": "Keys",
   "toolbar.fullscreen": "Full screen",
   "toolbar.exitFullscreen": "Exit full screen",

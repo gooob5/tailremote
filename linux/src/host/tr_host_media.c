@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "input/tr_gamepad.h"
+#include "input/tr_steamdeck.h"
 #include "transfer_pacer.h"
 
 #include <stdio.h>
@@ -197,6 +198,25 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     }
 }
 
+/* Lower/upper hex to bytes; 0 on any bad digit or overflow. */
+static size_t hex_decode(const char *hex, uint8_t *out, size_t cap) {
+    size_t n = strlen(hex);
+    if (n % 2 || n / 2 > cap) return 0;
+    for (size_t i = 0; i < n / 2; i++) {
+        unsigned v = 0;
+        for (int k = 0; k < 2; k++) {
+            char c = hex[2 * i + k];
+            unsigned d = c >= '0' && c <= '9' ? (unsigned)(c - '0')
+                       : c >= 'a' && c <= 'f' ? (unsigned)(c - 'a' + 10)
+                       : c >= 'A' && c <= 'F' ? (unsigned)(c - 'A' + 10) : 16u;
+            if (d > 15) return 0;
+            v = v * 16 + d;
+        }
+        out[i] = (uint8_t)v;
+    }
+    return n / 2;
+}
+
 static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_jv_t *root = tr_json_parse(data, len);
     if (!tr_jv_is_obj(root)) {
@@ -229,6 +249,18 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
         }
+    } else if (strcmp(type, "steamdeck-hello") == 0) {
+        /* Viewer opened its Steam Deck controller (WebHID): make the virtual
+         * one, answering Steam's queries with the real controller's replies. */
+        uint8_t attrs[TR_DECK_REPORT], serial[TR_DECK_REPORT];
+        size_t al = hex_decode(tr_jv_str(tr_jv_get(root, "attrs"), ""), attrs, sizeof(attrs));
+        size_t sl = hex_decode(tr_jv_str(tr_jv_get(root, "serial"), ""), serial, sizeof(serial));
+        if (!s->steamdeck && tr_steamdeck_available()) {
+            s->steamdeck = tr_steamdeck_create(al ? attrs : NULL, al, sl ? serial : NULL, sl);
+        }
+    } else if (strcmp(type, "steamdeck-off") == 0) {
+        tr_steamdeck_destroy(s->steamdeck);
+        s->steamdeck = NULL;
     } else if (strcmp(type, "gamepad-off") == 0) {
         int64_t idx = tr_jv_i64(tr_jv_get(root, "index"), -1);
         if (idx >= 0 && idx < TR_GAMEPAD_MAX) tr_gamepads_remove(s->gamepads, (unsigned)idx);
@@ -310,6 +342,11 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     }
     if (op == 0x41 && len == 3 && in) {
         tr_input_mouse_button(in, data[1], data[2] != 0);
+        return;
+    }
+    if (op == 0x43 && len == 1 + TR_DECK_REPORT) {
+        /* BIN_STEAMDECK: [1..64] = raw Deck input report from WebHID. */
+        tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
         return;
     }
     if (op == 0x42) {
@@ -397,6 +434,8 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
     /* After the RTC is gone no gamepad frame can arrive; releases held buttons. */
     tr_gamepads_destroy(s->gamepads);
     s->gamepads = NULL;
+    tr_steamdeck_destroy(s->steamdeck);
+    s->steamdeck = NULL;
     pthread_mutex_lock(&s->media_mu);
     if (atomic_exchange(&s->pacer_active, false)) {
         tailhttp_pacer_session_ended();

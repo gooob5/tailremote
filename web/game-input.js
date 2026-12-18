@@ -31,7 +31,7 @@ export function padState(pad) {
 const sameState = (a, b) =>
   a && b && a.buttons === b.buttons && a.lt === b.lt && a.rt === b.rt && a.axes.every((v, i) => v === b.axes[i]);
 
-export function installGameInput({ stage, button, send, getHost, setHostCursor, onActiveChange, win = window, doc = document }) {
+export function installGameInput({ stage, button, send, getHost, setHostCursor, skipPad, onActiveChange, win = window, doc = document }) {
   let armed = false;
   let held = 0; // mouse buttons held under pointer lock (bit per button)
   const locked = () => doc.pointerLockElement === stage;
@@ -170,6 +170,8 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
     const now = performance.now();
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
+      // The Steam Deck's own controls go raw through WebHID when that is on.
+      if (skipPad?.(pad)) continue;
       const slot = slotFor(pad.index);
       if (slot < 0) continue;
       const state = padState(pad);

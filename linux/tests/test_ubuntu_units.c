@@ -22,6 +22,7 @@
 #include "host/tr_clipwatch.h"
 #include "gnome/tr_mutter_layout.h"
 #include "input/tr_gamepad.h"
+#include "input/tr_steamdeck.h"
 #include <linux/input.h>
 
 static int g_checks, g_fail;
@@ -524,9 +525,52 @@ static void test_gamepad(void) {
     CHECK(tr_gamepad_diff(&a, &b, ev, 2) == 2);
 }
 
+static void test_steamdeck(void) {
+    uint8_t r[64] = { 0x01, 0x00, 0x09, 0x40 };
+    CHECK(tr_steamdeck_valid_input(r, 64));
+    CHECK(!tr_steamdeck_valid_input(r, 63));
+    r[2] = 0x01; /* not a Deck state report */
+    CHECK(!tr_steamdeck_valid_input(r, 64));
+
+    size_t dl = 0;
+    const uint8_t *desc = tr_steamdeck_descriptor(&dl);
+    CHECK(dl > 10 && desc[0] == 0x06 && desc[dl - 1] == 0xC0);
+
+    uint8_t out[64];
+    /* Attribute query: the real controller's reply is replayed verbatim. */
+    uint8_t set83[64] = { 0x83, 0x00 };
+    uint8_t attrs[64] = { 0x83, 0x05, 0x01, 0x05, 0x12, 0x00, 0x00, 0xAA };
+    tr_steamdeck_feature_reply(set83, 64, attrs, 64, NULL, 0, out);
+    CHECK(memcmp(out, attrs, 64) == 0);
+    /* A leading report-ID byte on the SET is tolerated. */
+    uint8_t set83id[65] = { 0x00, 0x83 };
+    tr_steamdeck_feature_reply(set83id, 65, attrs, 64, NULL, 0, out);
+    CHECK(out[0] == 0x83 && out[7] == 0xAA);
+    /* Without one: generic attributes carrying the Deck product id. */
+    tr_steamdeck_feature_reply(set83, 64, NULL, 0, NULL, 0, out);
+    CHECK(out[0] == 0x83 && out[7] == 0x01 && out[8] == 0x05 && out[9] == 0x12);
+
+    /* Serial query: cached reply only when the attribute index matches. */
+    uint8_t setAE[64] = { 0xAE, 0x15, 0x01 };
+    uint8_t serial[64] = { 0xAE, 0x15, 0x01, 'F', 'V', 'A', 'A' };
+    tr_steamdeck_feature_reply(setAE, 64, NULL, 0, serial, 64, out);
+    CHECK(memcmp(out, serial, 64) == 0);
+    setAE[2] = 0x00;
+    tr_steamdeck_feature_reply(setAE, 64, NULL, 0, serial, 64, out);
+    CHECK(out[0] == 0xAE && out[2] == 0x00 && memcmp(out + 3, "TRDECK", 6) == 0);
+
+    /* Settings, lizard mode, haptics: echoed as accepted. */
+    uint8_t set87[64] = { 0x87, 0x03, 0x09, 0x00, 0x00 };
+    tr_steamdeck_feature_reply(set87, 64, attrs, 64, serial, 64, out);
+    CHECK(memcmp(out, set87, 64) == 0);
+    tr_steamdeck_feature_reply(NULL, 0, NULL, 0, NULL, 0, out);
+    CHECK(out[0] == 0 && out[63] == 0);
+}
+
 int main(void) {
     test_monitor_layout();
     test_gamepad();
+    test_steamdeck();
     test_x11_helpers();
     test_desktop_decide();
     test_portal_helpers();
