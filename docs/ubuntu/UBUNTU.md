@@ -22,18 +22,40 @@ on each release and desktop, and what was not.
 
 ## Install
 
-No published `.deb` exists yet, so build one from this checkout (the next
-section shows how) and install it with apt so its dependencies resolve:
+Run this as your normal user (not root):
 
 ```sh
-sudo apt install ./tailremote_2.2.0+ubuntu24.04_amd64.deb
+curl -fsSL https://github.com/LewisOrton/tailremote/releases/latest/download/install-ubuntu.sh | bash
 ```
 
-Then enable the host for your user. Do not run it as root.
+The installer does the following:
+
+- Picks the package for your Ubuntu release (24.04 or 26.04, including
+  derivatives based on them) and architecture (amd64 or arm64).
+- Verifies the package against the release's `SHA256SUMS.txt`.
+- Installs it with apt, so dependencies resolve. This is the only step that
+  uses sudo.
+- If Tailscale is installed, runs `sudo tailscale set --operator=$USER`, so
+  the host may run `tailscale serve`.
+- Starts the user service.
+
+Options: `--version X.Y.Z` installs a specific release; `--no-start` and
+`--no-tailscale` skip those steps.
+
+**Manual install.** Download
+`tailremote-<version>-ubuntu<release>-<arch>.deb` and `SHA256SUMS.txt` from
+the [latest release](https://github.com/LewisOrton/tailremote/releases/latest),
+then run:
 
 ```sh
+sha256sum -c --ignore-missing SHA256SUMS.txt
+sudo apt install ./tailremote-*-ubuntu*.deb
 systemctl --user enable --now tailremote-host.service
 ```
+
+To build the package yourself, see "Build from source". In-app update
+checks offer the package for your Ubuntu release from the project's
+update manifest.
 
 The package installs:
 

@@ -6,7 +6,7 @@
 
 # TailRemote
 
-**The fastest remote desktop. 0.5 MB native host (macOS · Windows · Omarchy), ultra-low-latency, butter smooth, over Tailscale & LAN.**
+**The fastest remote desktop. 0.5 MB native host (macOS · Windows · Omarchy · Ubuntu), ultra-low-latency, butter smooth, over Tailscale & LAN.**
 
 [Benchmarked #1 against 8 major remote desktop apps →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac Benchmark →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
 
@@ -38,7 +38,7 @@
 
 > Every modern browser already decodes hardware HEVC over WebRTC. Your devices already share an encrypted WireGuard tunnel. Yet remote desktop software still demands 100 MB Electron clients, cloud accounts, and third-party relays.
 >
-> **TailRemote is the missing 0.5 MB native host.** Install it on macOS, Windows, or Omarchy (Arch Linux · Hyprland), open a link or scan a QR code on any desktop, iPad, or phone, and your screen is right there - at up to 120fps, peer-to-peer.
+> **TailRemote is the missing 0.5 MB native host.** Install it on macOS, Windows, Omarchy (Arch Linux · Hyprland), or Ubuntu (GNOME · KDE Plasma), open a link or scan a QR code on any desktop, iPad, or phone, and your screen is right there - at up to 120fps, peer-to-peer.
 
 <br />
 
@@ -71,8 +71,9 @@ Or, if you prefer the traditional way:
 | **macOS** | macOS 13.0+ (Apple Silicon) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (0.52 MB) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-arm64.dmg) |
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.49 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Omarchy** | Arch Linux · Hyprland (x86_64) | [Arch `.pkg.tar.zst`](https://github.com/LewisOrton/tailremote/releases/latest) (262 KB) · `pacman -U tailremote-*.pkg.tar.zst` |
+| **Ubuntu** | 24.04 / 26.04 LTS · GNOME, KDE Plasma, X11 desktops (amd64, arm64) | `curl -fsSL https://github.com/LewisOrton/tailremote/releases/latest/download/install-ubuntu.sh \| bash` · [`.deb` packages](https://github.com/LewisOrton/tailremote/releases/latest) (~0.3 MB) · [guide](docs/ubuntu/UBUNTU.md) |
 
-1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Omarchy (Arch Linux · Hyprland), install the `.pkg.tar.zst` package with `sudo pacman -U tailremote-*.pkg.tar.zst` and enable the user service with `systemctl --user enable --now tailremote-host.service`.
+1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Omarchy (Arch Linux · Hyprland), install the `.pkg.tar.zst` package with `sudo pacman -U tailremote-*.pkg.tar.zst` and enable the user service with `systemctl --user enable --now tailremote-host.service`; on Ubuntu, run the one-line installer above as your normal user (it verifies the checksum, installs the `.deb` with apt and starts the user service; see the [Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
 3. **Connect** by opening `https://<your-machine>.ts.net:7443` in any browser or scanning the QR code in TailRemote - no TailRemote viewer app needed (in Tailscale mode, your viewing device needs tailnet access; in LAN / VPN mode, open directly).
 
@@ -92,7 +93,7 @@ Or, if you prefer the traditional way:
 | **Remote unlock (Lock / UAC)** | **Yes** (native helper) | **Yes** | **Yes** | Limited | **Yes** |
 | **Agent-ready CLI + `SKILL.md`** | **Yes** | No | No | No | No |
 | **Ad-hoc support for non-tech users** | No (needs Tailscale or LAN/VPN) | **Yes** | **Yes** | Account | No (LAN / VPN) |
-| **Linux host** | **Yes** (Omarchy · Arch / Hyprland) | **Yes** | **Yes** | Client only | **Yes** |
+| **Linux host** | **Yes** (Omarchy · Arch / Hyprland; Ubuntu GNOME / KDE / X11) | **Yes** | **Yes** | Client only | **Yes** |
 | **HDR / 4:4:4 / Gamepad streaming** | No (4:2:0 SDR desktop focus) | No | No | **Yes** (4:4:4 paid) | **Yes** |
 
 <br />
@@ -198,11 +199,11 @@ All three hosts replace third-party HTTP libraries (`FlyingFox 0.27.1` on macOS,
 macOS, Windows, and Omarchy ship a clean `tailremote` CLI with plain-text output for humans and AI agents (see [SKILL.md](SKILL.md)):
 
 ```sh
-tailremote start                                           # Start host silently & print URL (Omarchy: tailremote up)
+tailremote start                                           # Start host silently & print URL (Omarchy / Ubuntu: tailremote up)
 tailremote status                                          # URL, displays, permissions, active sessions & peers
 tailremote wake <peer|mac>                                 # Wake a sleeping peer over LAN or Tailnet relay (macOS / Windows)
 tailremote display add --width 1920 --height 1080 --hidpi  # Create a 2x HiDPI virtual display (macOS)
-tailremote stop                                            # Stop host (Omarchy: systemctl --user stop tailremote-host.service)
+tailremote stop                                            # Stop host (Omarchy / Ubuntu: systemctl --user stop tailremote-host.service)
 ```
 
 <details>
@@ -222,6 +223,10 @@ open ~/Applications/TailRemote.app
 ./tailrtc/scripts/build_mbedtls_min.sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
+
+# Ubuntu 24.04 / 26.04 (system OpenSSL 3; see docs/ubuntu/UBUNTU.md for dependencies)
+cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+linux/packaging/ubuntu/build-deb.sh --out dist      # .deb package
 ```
 
 See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`macos/release.sh`), benchmark harness, and E2E test instructions.
@@ -232,7 +237,7 @@ See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`maco
 
 ## Philosophy
 
-Broader Linux desktop support beyond Omarchy / Hyprland is next.
+On Linux, TailRemote runs on Omarchy (Hyprland) and on Ubuntu 24.04 / 26.04 with GNOME, KDE Plasma and X11 desktops ([Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 
 TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
 

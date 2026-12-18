@@ -41,7 +41,7 @@ override_dh_auto_install:
 		debian/tailremote/usr/share/icons/hicolor/scalable/apps/tailremote.svg
 	ln -sf /usr/share/tailremote/web/icon-180.png \
 		debian/tailremote/usr/share/icons/hicolor/180x180/apps/tailremote.png
-	for f in UBUNTU.md; do \
+	for f in UBUNTU.md UBUNTU_FEATURE_MATRIX.md PERFORMANCE.md; do \
 	  install -Dm644 docs/ubuntu/$$f debian/tailremote/usr/share/doc/tailremote/$$f; done
 
 # The user unit is enabled per user (systemctl --user), never system-wide.
