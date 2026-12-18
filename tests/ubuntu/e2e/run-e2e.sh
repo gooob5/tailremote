@@ -62,7 +62,7 @@ for _ in $(seq 1 50); do grep -q ready "$TR_ORACLE_LOG" 2>/dev/null && break; sl
 
 start_host() {
   # The checks below drive windows on the session's own monitor; the
-  # automatic virtual display (default on) is tested by its own suite.
+  # automatic virtual display (opt-in) is tested by its own suite.
   mkdir -p "$TR_HOME/.config/tailremote"
   [[ -f "$TR_HOME/.config/tailremote/settings.json" ]] || \
     printf '{"autoVirtualDisplay":%s}\n' "${TR_AUTO_VD:-false}" > "$TR_HOME/.config/tailremote/settings.json"

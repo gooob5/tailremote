@@ -281,7 +281,7 @@ bool tr_settings_load_auto_virtual_display(void) {
     tr_jv_t *root = read_settings_doc();
     int v = parse_auto_vd_from_doc(root);
     tr_json_free(root);
-    return v != 0; /* default: on */
+    return v == 1; /* default: off until it is proven on real multi-monitor hardware */
 }
 
 bool tr_settings_save_auto_virtual_display(bool enabled) {

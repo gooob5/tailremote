@@ -400,7 +400,11 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     await viewerHzReady;
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    // With the automatic virtual display there is one display for everyone:
+    // a viewer that joins while another is streaming it takes it as it is
+    // instead of resizing it under the other viewer.
+    const joinsOthers = host.autoVirtualDisplay && (host.connections || 0) > 0;
+    if (next.isVirtual && matchViewer && !phoneViewer && !joinsOthers) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;

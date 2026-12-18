@@ -57,6 +57,8 @@ bool     tr_mutter_session_connector(tr_mutter_session_t *s, char *out, size_t c
 
 void tr_mutter_session_ref(tr_mutter_session_t *s);
 void tr_mutter_session_unref(tr_mutter_session_t *s);
+/* End the session now even if others still hold references (see tr_mutter.c). */
+void tr_mutter_session_stop(tr_mutter_session_t *s);
 
 /* Input (fire-and-forget, ordered). Coordinates are stream-logical pixels. */
 int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y);

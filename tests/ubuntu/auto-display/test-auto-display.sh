@@ -62,6 +62,17 @@ echo "# original: $ORIG"
 check "test layout has two monitors" test "$(logical_count)" = 2
 
 start_host || { echo "host did not start"; cat "$WORK/host.log"; exit 1; }
+# Opt-in: a fresh install leaves the real monitors alone.
+check "default is off" bash -c "curl -fsS -H 'Cookie: tr_auth=$TOKEN' $URL/api/status | grep -q '\"autoVirtualDisplay\":false'"
+api -o /dev/null -X POST "$URL/api/displays" -d '{"width":1470,"height":956,"hiDPI":true,"refreshHz":60}'
+settle
+check "default off: real monitors stay on" test "$(logical_count)" = 3
+api -o /dev/null -X DELETE "$URL/api/displays/TAILREMOTE"
+settle 2
+check "default off: layout unchanged" same_layout "$ORIG" "$($LAYOUT get)"
+stop_host
+HOME="$HOME" "$BIN" set auto-virtual-display on >/dev/null
+start_host || { echo "host restart"; exit 1; }
 check "status reports autoVirtualDisplay" bash -c "curl -fsS -H 'Cookie: tr_auth=$TOKEN' $URL/api/status | grep -q '\"autoVirtualDisplay\":true'"
 
 # 1. Create (as the viewer does on connect): the virtual display is the only output.
@@ -119,25 +130,31 @@ check "layout unchanged with the setting off" same_layout "$ORIG" "$($LAYOUT get
 
 # 6. The real viewer (Chromium + Playwright, when available) does it on connect.
 PWDIR="${TR_PW_DIR:-$HOME_SAVE/pw}"
-if [[ -n "${CHROME:-}" && -d "$PWDIR/node_modules/playwright" ]]; then
+run_viewer() { # <script.mjs> <label>
+  local script="$1" label="$2"
   stop_host
   HOME="$HOME" "$BIN" set auto-virtual-display on >/dev/null
   start_host || bad "host restart"
-  cp "$HERE/viewer_auto_display.mjs" "$PWDIR/.tr_viewer_auto_display.mjs"
+  cp "$HERE/$script" "$PWDIR/.tr_$script"
   # Snap Chromium runs against the real user bus (see e2e/run-e2e.sh); the
   # layout command needs the test session's bus.
-  snapenv=()
+  local snapenv=()
   [[ "$CHROME" == /snap/* ]] && snapenv=(XDG_RUNTIME_DIR="/run/user/$(id -u)")
   if (cd "$PWDIR" && env HOME="$HOME_SAVE" TR_URL="$URL" TR_TOKEN="$TOKEN" CHROME="$CHROME" \
         TR_LAYOUT_CMD="env DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS $LAYOUT get" \
         "${snapenv[@]}" ${snapenv:+DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"} \
-        node .tr_viewer_auto_display.mjs) >"$WORK/viewer.out" 2>&1; then
-    ok "viewer: $(grep -c '^ok' "$WORK/viewer.out") checks"
+        node ".tr_$script") >"$WORK/$script.out" 2>&1; then
+    ok "$label: $(grep -c '^ok' "$WORK/$script.out") checks"
   else
-    bad "viewer"
+    bad "$label"
   fi
-  sed 's/^/#   /' "$WORK/viewer.out"
-  rm -f "$PWDIR/.tr_viewer_auto_display.mjs"
+  sed 's/^/#   /' "$WORK/$script.out"
+  rm -f "$PWDIR/.tr_$script"
+}
+if [[ -n "${CHROME:-}" && -d "$PWDIR/node_modules/playwright" ]]; then
+  run_viewer viewer_auto_display.mjs "viewer"
+  # 7. Two viewers of different sizes, then a resize while both stream.
+  run_viewer viewer_shared_display.mjs "shared display"
 else
   echo "# viewer checks skipped (set CHROME and TR_PW_DIR with Playwright)"
 fi
