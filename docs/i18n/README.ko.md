@@ -6,11 +6,11 @@
 
 # TailRemote
 
-**가장 빠른 원격 데스크톱. Tailscale·LAN 기반 초저지연·부드러운 0.5 MB 네이티브 호스트 (macOS · Windows · Omarchy).**
+**가장 빠른 원격 데스크톱. Tailscale·LAN 기반 0.5 MB 네이티브 호스트 (macOS · Windows · Omarchy).**
 
-[주요 9개 원격 데스크톱 벤치마크 1위 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac 벤치마크 →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+**[iPad · Android · Steam 네이티브 앱 · TestFlight 신청 →](https://tailremote.com/ko/apps)**
 
-**[웹사이트](https://tailremote.com/ko)** &nbsp;·&nbsp; **[문서](https://tailremote.com/ko/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[후원하기](https://buymeacoffee.com/lewisorton)**
+**[웹사이트](https://tailremote.com/ko)** &nbsp;·&nbsp; **[문서](https://tailremote.com/ko/docs)** &nbsp;·&nbsp; **[벤치마크 1위](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 벤치마크](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[후원](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·

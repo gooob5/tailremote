@@ -6,11 +6,11 @@
 
 # TailRemote
 
-**0.5 MB 原生遠端桌面（macOS · Windows · Omarchy），超低延遲、極致流暢，透過 Tailscale 與區域網路連線。**
+**最快的遠端桌面。0.5 MB 原生主機（macOS · Windows · Omarchy），透過 Tailscale 與區域網路連線。**
 
-[9 款主流遠端桌面實測第一 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac 效能實測 →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+**[iPad、Android 與 Steam 原生用戶端 · 報名 TestFlight →](https://tailremote.com/zh-tw/apps)**
 
-**[官方網站](https://tailremote.com/zh-tw)** &nbsp;·&nbsp; **[文件](https://tailremote.com/zh-tw/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[贊助支持](https://buymeacoffee.com/lewisorton)**
+**[官網](https://tailremote.com/zh-tw)** &nbsp;·&nbsp; **[文件](https://tailremote.com/zh-tw/docs)** &nbsp;·&nbsp; **[實測第一](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 實測](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[贊助](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·

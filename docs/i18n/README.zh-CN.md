@@ -6,11 +6,11 @@
 
 # TailRemote
 
-**0.5 MB 原生远程桌面（macOS · Windows · Omarchy），超低延迟、丝滑流畅，支持 Tailscale 与局域网直连。**
+**最快的远程桌面。0.5 MB 原生宿主（macOS · Windows · Omarchy），支持 Tailscale 与局域网直连。**
 
-[对比网易 UU 远程 →](https://tailremote.com/zh/compare/uu-remote) &nbsp;·&nbsp; [9 款主流远程桌面实测第一 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac 专项评测 →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+**[iPad、Android 与 Steam 原生客户端 · 报名 TestFlight →](https://tailremote.com/zh/apps)**
 
-**[官方网站](https://tailremote.com/zh)** &nbsp;·&nbsp; **[文档](https://tailremote.com/zh/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[赞助支持](https://buymeacoffee.com/lewisorton)**
+**[官网](https://tailremote.com/zh)** &nbsp;·&nbsp; **[文档](https://tailremote.com/zh/docs)** &nbsp;·&nbsp; **[对比 UU 远程](https://tailremote.com/zh/compare/uu-remote)** &nbsp;·&nbsp; **[实测第一](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 评测](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[赞助](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·

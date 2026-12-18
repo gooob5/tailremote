@@ -6,11 +6,11 @@
 
 # TailRemote
 
-**最速のリモートデスクトップ。0.5 MB のネイティブホスト（macOS · Windows · Omarchy）で、Tailscale や LAN 経由の超低遅延・滑らかな操作を実現。**
+**最速のリモートデスクトップ。0.5 MB ネイティブホスト（macOS · Windows · Omarchy）、Tailscale・LAN 対応。**
 
-[主要9製品ベンチマーク1位 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac ベンチマーク →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+**[iPad・Android・Steam ネイティブアプリ · TestFlight 参加 →](https://tailremote.com/ja/apps)**
 
-**[ウェブサイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
+**[公式サイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[ベンチマーク1位](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac ベンチマーク](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
