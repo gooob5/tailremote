@@ -7,10 +7,17 @@ name: Ubuntu packages
 #
 # Output artifact "linux-ubuntu-debs" holds release-named files:
 #   tailremote-<version>-ubuntu<release>-<arch>.deb
-# Called by release.yml and release-ubuntu.yml.
+# Called by release.yml and release-ubuntu.yml; can be run by hand as a dry run.
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: 'Package version (X.Y.Z)'
+        required: true
+        type: string
+  # Manual dry run: builds and tests the packages, publishes nothing.
+  workflow_dispatch:
     inputs:
       version:
         description: 'Package version (X.Y.Z)'
@@ -47,6 +54,9 @@ jobs:
         run: |
           SUDO=""; [[ $(id -u) != 0 ]] && SUDO=sudo
           export DEBIAN_FRONTEND=noninteractive
+          # Docker ubuntu images drop man pages and docs; a real system keeps
+          # them, and the package lifecycle test checks they are installed.
+          $SUDO rm -f /etc/dpkg/dpkg.cfg.d/excludes
           $SUDO apt-get update
           $SUDO apt-get install -y --no-install-recommends $BUILD_DEPS $PACKAGE_DEPS
           . /etc/os-release

@@ -35,7 +35,9 @@ t "user unit installed" test -f /usr/lib/systemd/user/tailremote-host.service
 if ! command -v systemd-analyze >/dev/null; then
   skp "systemd-analyze not installed: unit verify"
 else
-t "user unit passes systemd-analyze verify" bash -c "systemd-analyze --user verify /usr/lib/systemd/user/tailremote-host.service 2>&1 | grep -v -e 'Failed to connect' -e 'XDG_RUNTIME_DIR' | (! grep -q .)"
+# A private runtime dir lets --user verify run without a user manager (root
+# in a container); it still reports unknown keys and missing executables.
+t "user unit passes systemd-analyze verify" bash -c "rt=\$(mktemp -d); XDG_RUNTIME_DIR=\$rt systemd-analyze --user verify /usr/lib/systemd/user/tailremote-host.service 2>&1 | grep -v -e 'Failed to connect' | (! grep -q .); r=\$?; rm -rf \$rt; exit \$r"
 fi
 t "no system-wide service installed" bash -c "! dpkg -L tailremote | grep -q '/lib/systemd/system/'"
 if command -v desktop-file-validate >/dev/null; then
@@ -43,8 +45,15 @@ if command -v desktop-file-validate >/dev/null; then
 else
   skp "desktop-file-validate not installed (apt install desktop-file-utils)"
 fi
-t "man page installed" test -f /usr/share/man/man1/tailremote.1.gz
-t "copyright + licenses shipped" bash -c "test -f /usr/share/doc/tailremote/copyright && test -f /usr/share/doc/tailremote/THIRD_PARTY_LICENSES.md"
+# Minimized images (Docker ubuntu:*) tell dpkg to drop man pages and docs.
+DOCS_EXCLUDED=""
+grep -Eqs '^path-exclude=?/usr/share/(man|doc)' /etc/dpkg/dpkg.cfg.d/* && DOCS_EXCLUDED=1
+if [[ -n "$DOCS_EXCLUDED" ]]; then
+  skp "dpkg excludes /usr/share/man and /usr/share/doc here (minimized image): man page, licence and dpkg -V checks"
+else
+  t "man page installed" test -f /usr/share/man/man1/tailremote.1.gz
+  t "copyright + licenses shipped" bash -c "test -f /usr/share/doc/tailremote/copyright && test -f /usr/share/doc/tailremote/THIRD_PARTY_LICENSES.md"
+fi
 t "icon resolves" test -e /usr/share/icons/hicolor/scalable/apps/tailremote.svg
 t "postinst did not enable the unit for any user" bash -c "! ls /etc/systemd/user/graphical-session.target.wants/tailremote-host.service 2>/dev/null"
 
@@ -62,7 +71,7 @@ t "upgraded version is $NEWV" test "$(dpkg-query -W -f='${Version}' tailremote)"
 if [[ $user_systemd == 1 ]]; then
   t "unit stays enabled across upgrade" bash -c "systemctl --user is-enabled tailremote-host.service | grep -qx enabled"
 fi
-t "no leftover files from old version (dpkg -V clean)" bash -c "test -z \"\$(dpkg -V tailremote)\""
+[[ -n "$DOCS_EXCLUDED" ]] || t "no leftover files from old version (dpkg -V clean)" bash -c "test -z \"\$(dpkg -V tailremote)\""
 
 # --- downgrade protection: apt refuses silently-downgrading without explicit flag
 t "reinstall same version is idempotent" sudo apt-get install -y --reinstall "$NEW"

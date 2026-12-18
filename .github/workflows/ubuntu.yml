@@ -68,6 +68,9 @@ jobs:
         run: |
           SUDO=""; [[ $(id -u) != 0 ]] && SUDO=sudo
           export DEBIAN_FRONTEND=noninteractive
+          # Docker ubuntu images drop man pages and docs; a real system keeps
+          # them, and the package lifecycle test checks they are installed.
+          $SUDO rm -f /etc/dpkg/dpkg.cfg.d/excludes
           $SUDO apt-get update
           $SUDO apt-get install -y --no-install-recommends git ca-certificates $BUILD_DEPS $PACKAGE_DEPS
           . /etc/os-release; echo "Ubuntu $VERSION_ID ($VERSION_CODENAME) $(dpkg --print-architecture)"
