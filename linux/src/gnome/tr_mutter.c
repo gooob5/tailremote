@@ -864,10 +864,25 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
     }
     tr_frame_cb keep_sink = NULL;
     void *keep_ud = NULL;
+    char old_connector[64] = "";
     if (v) {
         keep_sink = v->sink;
         keep_ud = v->sink_ud;
+        str_copy(old_connector, sizeof(old_connector), v->connector);
         virt_destroy_locked(v); /* resize = recreate: Mutter sizes from negotiation */
+    }
+    /* Mutter drops the old monitor asynchronously and reuses its connector
+     * name for the next one. Snapshotting while the old connector is still
+     * listed would hide the new monitor, so wait for it to go first. */
+    for (int tries = 0; old_connector[0] && tries < 40; tries++) {
+        char cur[16][64];
+        int ncur = list_connectors(cur, 16);
+        bool present = false;
+        for (int i = 0; i < ncur; i++) {
+            if (strcmp(cur[i], old_connector) == 0) { present = true; break; }
+        }
+        if (!present) break;
+        usleep(50000);
     }
     v = NULL;
     for (int i = 0; i < TR_VIRT_MAX; i++) {
