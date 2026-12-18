@@ -84,18 +84,28 @@ jobs:
             gh release upload "$TAG" release-artifacts/* --clobber
           else
             FLAG="--latest"; [[ "$DRAFT" == "true" ]] && FLAG="--draft"
+            D="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
             cat > notes.md <<EOF
-          TailRemote ${VERSION} for Ubuntu 24.04 and 26.04 (amd64, arm64).
+          ## TailRemote ${VERSION} for Ubuntu
 
-          Install (as your normal user):
+          ### Install: paste into a terminal
 
           \`\`\`sh
-          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install-ubuntu.sh | bash
+          curl -fsSL ${D}/install-ubuntu.sh | bash
           \`\`\`
 
-          Or download the package for your release and run \`sudo apt install ./tailremote-*.deb\`,
-          then \`systemctl --user enable --now tailremote-host.service\`. Verify downloads with SHA256SUMS.txt.
-          Guide: docs/ubuntu/UBUNTU.md
+          Works on Ubuntu 24.04 and 26.04 (GNOME, KDE Plasma, X11), Intel/AMD and ARM. It downloads the right package, checks it, installs it and starts TailRemote. Then run \`tailremote status\` for your link. Run it as your normal user, not with sudo.
+
+          ### Or download the package
+
+          | Ubuntu | Intel / AMD (amd64) | ARM (arm64) |
+          | :--- | :--- | :--- |
+          | **24.04 LTS** | [tailremote-ubuntu24.04-amd64.deb](${D}/tailremote-ubuntu24.04-amd64.deb) | [tailremote-ubuntu24.04-arm64.deb](${D}/tailremote-ubuntu24.04-arm64.deb) |
+          | **26.04 LTS** | [tailremote-ubuntu26.04-amd64.deb](${D}/tailremote-ubuntu26.04-amd64.deb) | [tailremote-ubuntu26.04-arm64.deb](${D}/tailremote-ubuntu26.04-arm64.deb) |
+
+          Then: \`sudo apt install ./tailremote-ubuntu*.deb\` and \`systemctl --user enable --now tailremote-host.service\`.
+
+          To update, run the install command again. Check downloads with \`SHA256SUMS.txt\`. Guide: [docs/ubuntu/UBUNTU.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/ubuntu/UBUNTU.md).
           EOF
             gh release create "$TAG" release-artifacts/* --title "TailRemote ${TAG} (Ubuntu)" \
               --target "$GITHUB_SHA" --notes-file notes.md "$FLAG"
