@@ -93,6 +93,15 @@ static int run_cmd_capture(const char *const argv[], char **out_buf, size_t *out
     return (rc == 0) ? exit_code : -1;
 }
 
+/* stdout only: warnings on stderr (e.g. client/daemon version mismatch)
+ * must not end up inside the JSON. */
+static int run_cmd_capture_stdout(const char *const argv[], char **out_buf, size_t *out_len, size_t max_bytes) {
+    int exit_code = -1;
+    int rc = tr_proc_capture(argv, TR_TS_CMD_TIMEOUT_MS, max_bytes,
+                             false, out_buf, out_len, &exit_code);
+    return (rc == 0) ? exit_code : -1;
+}
+
 static void extract_ips(const tr_jv_t *ips_arr, char *ipv4, size_t v4_cap, char *ipv6, size_t v6_cap) {
     if (!tr_jv_is_arr(ips_arr)) return;
     size_t n = tr_jv_len(ips_arr);
@@ -115,10 +124,15 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
     const char *argv[] = { "tailscale", "status", "--json", NULL };
     char *raw = NULL;
     size_t raw_len = 0;
-    int rc = run_cmd_capture(argv, &raw, &raw_len, 2 * 1024 * 1024);
-    if (rc != 0 || !raw || raw_len == 0) {
-        snprintf(out->error, sizeof(out->error),
-                 rc == 127 ? "tailscale CLI not found" : "tailscale is not running");
+    int rc = run_cmd_capture_stdout(argv, &raw, &raw_len, 2 * 1024 * 1024);
+    /* Some tailscale versions exit non-zero while still printing a valid
+     * status (e.g. stopped / needs login): use the JSON when there is one. */
+    bool has_json = raw && raw_len > 0 && raw[0] == '{';
+    if (!has_json) {
+        if (rc == 127) snprintf(out->error, sizeof(out->error), "tailscale CLI not found");
+        else if (rc == -1) snprintf(out->error, sizeof(out->error), "tailscale status timed out");
+        else snprintf(out->error, sizeof(out->error),
+                      "tailscale status failed (exit %d): is tailscaled running?", rc);
         free(raw);
         return -1;
     }

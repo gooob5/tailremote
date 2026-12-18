@@ -403,9 +403,16 @@ jobs:
           path: dist/tailremote-*.pkg.tar.zst
           if-no-files-found: error
 
+  build-linux-ubuntu:
+    if: needs.meta.outputs.signing_policy == 'release-signing'
+    needs: meta
+    uses: ./.github/workflows/ubuntu-packages.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+
   publish:
     if: needs.meta.outputs.signing_policy == 'release-signing'
-    needs: [meta, build-macos, build-windows, build-linux-arch]
+    needs: [meta, build-macos, build-windows, build-linux-arch, build-linux-ubuntu]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -432,6 +439,15 @@ jobs:
         with:
           name: linux-arch-x86_64
           path: release-artifacts
+
+      - name: Download final Linux Ubuntu artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-ubuntu-debs
+          path: release-artifacts
+
+      - name: Ubuntu installer (repository stamped in)
+        run: sed "s|@REPO@|${{ github.repository }}|g" linux/packaging/ubuntu/install.sh > release-artifacts/install-ubuntu.sh
 
       - name: Generate latest.json
         if: needs.meta.outputs.windows_signing == 'signpath'
@@ -463,7 +479,14 @@ jobs:
             cp "$pkg" "latest-aliases/tailremote-x86_64.pkg.tar.zst"
             break
           done
-          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst > SHA256SUMS.txt)
+          for deb in release-artifacts/tailremote-"${V}"-ubuntu*.deb; do
+            b="$(basename "$deb")"
+            cp "$deb" "latest-aliases/tailremote-${b#tailremote-"${V}"-}"
+          done
+          # install-ubuntu.sh downloads from latest/download and checks the
+          # alias against SHA256SUMS.txt, so the aliases are listed there too.
+          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst tailremote-*.deb install-ubuntu.sh > SHA256SUMS.txt)
+          (cd latest-aliases && shopt -s nullglob && sha256sum tailremote-ubuntu*.deb >> ../release-artifacts/SHA256SUMS.txt)
           (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
           ls -la release-artifacts latest-aliases
 
@@ -517,6 +540,8 @@ jobs:
           subject-path: |
             release-artifacts/TailRemote-*
             release-artifacts/tailremote-*.pkg.tar.zst
+            release-artifacts/tailremote-*.deb
+            release-artifacts/install-ubuntu.sh
             release-artifacts/SHA256SUMS.txt
 
       - name: Upload fallback binaries to Cloudflare R2 (if configured)

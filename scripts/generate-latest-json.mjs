@@ -52,6 +52,11 @@ const matchers = [
   ['windows-x64', (f) => f === `TailRemote-${version}-windows-x64.zip`],
   ['linux-arch-x86_64', (f) => /^tailremote-.*\.pkg\.tar\.zst$/.test(f)],
 ];
+// Ubuntu: one entry per release and architecture (tailremote-<ver>-ubuntu<rel>-<arch>.deb).
+for (const f of files) {
+  const m = new RegExp(`^tailremote-${version.replace(/\./g, '\\.')}-ubuntu([0-9]+\\.[0-9]+)-(amd64|arm64)\\.deb$`).exec(f);
+  if (m) matchers.push([`linux-deb-ubuntu${m[1]}-${m[2]}`, (g) => g === f]);
+}
 
 const required = [`TailRemote-${version}-arm64.zip`, `TailRemote-${version}-arm64.dmg`,
   `TailRemote-${version}-windows-x64.zip`, `TailRemote-${version}-windows-x64-setup.exe`];

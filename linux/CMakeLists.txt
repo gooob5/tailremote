@@ -476,8 +476,12 @@ endif()
 
 # ---- Install rules (used by the Ubuntu .deb; the Arch PKGBUILD installs by hand) ----
 set(TAILREMOTE_PACKAGE_FORMAT "arch" CACHE STRING "Package format for in-app update commands: arch or deb")
+set(TAILREMOTE_DEB_RELEASE "" CACHE STRING "Ubuntu release a .deb is built for (e.g. 24.04); selects its update manifest entry")
 if(TAILREMOTE_PACKAGE_FORMAT STREQUAL "deb")
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_PACKAGE_DEB=1)
+  if(TAILREMOTE_DEB_RELEASE MATCHES "^[0-9]+\\.[0-9]+$")
+    target_compile_definitions(tailremote PRIVATE TAILREMOTE_DEB_RELEASE="${TAILREMOTE_DEB_RELEASE}")
+  endif()
 endif()
 option(TAILREMOTE_INSTALL "Install the tailremote binary via cmake --install" OFF)
 if(TAILREMOTE_INSTALL)

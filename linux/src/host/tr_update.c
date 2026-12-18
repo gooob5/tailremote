@@ -215,7 +215,13 @@ tr_pkg_format_t tr_update_pkg_format(void) {
 
 const char *tr_update_platform_key(tr_pkg_format_t fmt) {
     if (fmt == TR_PKG_DEB) {
-#if defined(__aarch64__)
+        /* Packages differ per Ubuntu release (library sonames), so a .deb
+         * built for one release only follows that release's entry. */
+#if defined(TAILREMOTE_DEB_RELEASE) && defined(__aarch64__)
+        return "linux-deb-ubuntu" TAILREMOTE_DEB_RELEASE "-arm64";
+#elif defined(TAILREMOTE_DEB_RELEASE)
+        return "linux-deb-ubuntu" TAILREMOTE_DEB_RELEASE "-amd64";
+#elif defined(__aarch64__)
         return "linux-deb-arm64";
 #else
         return "linux-deb-amd64";

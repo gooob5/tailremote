@@ -1,0 +1,102 @@
+name: Release (Ubuntu packages only)
+
+# Publishes a GitHub release that carries only the Ubuntu packages and the
+# one-line installer, for repositories that do not run the full signed
+# macOS/Windows release (release.yml), such as a fork. Manual only; creates
+# a draft unless draft=false.
+#
+# Assets:
+#   tailremote-<version>-ubuntu<release>-<arch>.deb   versioned packages
+#   tailremote-ubuntu<release>-<arch>.deb             latest aliases
+#   install-ubuntu.sh                                 installer (repo stamped in)
+#   SHA256SUMS.txt                                    checksums of all of the above
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (X.Y.Z); the tag is vX.Y.Z'
+        required: true
+        type: string
+      draft:
+        description: 'Create as draft'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/ubuntu-packages.yml
+    with:
+      version: ${{ inputs.version }}
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-ubuntu-debs
+          path: release-artifacts
+
+      - name: Aliases, installer, checksums
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version"; exit 1; }
+          cd release-artifacts
+          for f in tailremote-"$VERSION"-ubuntu*.deb; do
+            cp "$f" "tailremote-${f#tailremote-"$VERSION"-}"
+          done
+          sed "s|@REPO@|${REPO}|g" ../linux/packaging/ubuntu/install.sh > install-ubuntu.sh
+          sha256sum tailremote-*.deb install-ubuntu.sh > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "true" ]] \
+              || { echo "::error::refusing to change published release $TAG"; exit 1; }
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            FLAG="--latest"; [[ "$DRAFT" == "true" ]] && FLAG="--draft"
+            cat > notes.md <<EOF
+          TailRemote ${VERSION} for Ubuntu 24.04 and 26.04 (amd64, arm64).
+
+          Install (as your normal user):
+
+          \`\`\`sh
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install-ubuntu.sh | bash
+          \`\`\`
+
+          Or download the package for your release and run \`sudo apt install ./tailremote-*.deb\`,
+          then \`systemctl --user enable --now tailremote-host.service\`. Verify downloads with SHA256SUMS.txt.
+          Guide: docs/ubuntu/UBUNTU.md
+          EOF
+            gh release create "$TAG" release-artifacts/* --title "TailRemote ${TAG} (Ubuntu)" \
+              --target "$GITHUB_SHA" --notes-file notes.md "$FLAG"
+          fi
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-artifacts/tailremote-*.deb
+            release-artifacts/install-ubuntu.sh
+            release-artifacts/SHA256SUMS.txt

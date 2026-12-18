@@ -5,6 +5,9 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/pkg-info.mk
 
 TR_VERSION := $(shell echo '$(DEB_VERSION_UPSTREAM)' | sed 's/[~+].*//')
+# Ubuntu release the package is built for (version suffix +ubuntuNN.NN):
+# selects this release's package in the update manifest.
+TR_UBUNTU := $(shell echo '$(DEB_VERSION)' | sed -n 's/.*+ubuntu\([0-9][0-9.]*\).*/\1/p')
 
 %:
 	dh $@ --sourcedirectory=linux --buildsystem=cmake+ninja
@@ -14,6 +17,7 @@ override_dh_auto_configure:
 		-DCMAKE_BUILD_TYPE=Release \
 		-DTAILREMOTE_VERSION=$(TR_VERSION) \
 		-DTAILREMOTE_PACKAGE_FORMAT=deb \
+		-DTAILREMOTE_DEB_RELEASE=$(TR_UBUNTU) \
 		-DTAILREMOTE_INSTALL=ON
 
 override_dh_auto_test:
