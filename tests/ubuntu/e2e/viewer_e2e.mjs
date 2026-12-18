@@ -388,7 +388,7 @@ if (status?.steamDeck && process.env.TR_HIDRAW_PROBE_CMD) {
     `${probe.node} ${probe.name || probe.error || ''}`);
   if (!probe.node && process.env.TR_HOSTLOG && fs.existsSync(process.env.TR_HOSTLOG)) {
     console.log('# host log, Deck lines: ' + fs.readFileSync(process.env.TR_HOSTLOG, 'utf8').split('\n').filter((l) => /steamdeck|vusb|vhci/i.test(l)).slice(-8).join(' | '));
-    console.log('# probe: ' + JSON.stringify(probe));
+    console.log('# probe: ' + JSON.stringify(probe) + ' ' + (fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8').slice(-700).replace(/\n/g, ' | ') : ''));
   }
   if (process.env.TR_EXPECT_USB_DECK) {
     check(status.steamDeckBackend === 'usb', 'host offers the virtual USB Deck', status.steamDeckBackend);
