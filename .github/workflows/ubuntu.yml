@@ -162,6 +162,14 @@ jobs:
           TR_EXPECT_BACKEND: gnome
         run: tests/ubuntu/e2e/run-e2e.sh "$PWD/build/tailremote" "$HOME/pw"
 
+      - name: Automatic virtual display (two monitors off, exact layout restore, viewer)
+        env:
+          CHROME: /usr/bin/google-chrome
+          TR_GNOME_EXTRA_MONITOR: 800x600
+        run: |
+          TR_PW_DIR="$HOME/pw" tests/ubuntu/run-in-gnome-headless.sh -- \
+            tests/ubuntu/auto-display/test-auto-display.sh "$PWD/build/tailremote"
+
       - name: X11 backend - clipboard interop (Xvfb + openbox)
         run: tests/ubuntu/run-in-x11.sh --wm openbox -- tests/ubuntu/x11/test-x11-clipboard.sh "$PWD/build/tailremote"
 

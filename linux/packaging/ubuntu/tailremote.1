@@ -46,6 +46,12 @@ the update manifest, install it with
 .BR sudo (8))
 and restart the user service.
 .TP
+.BR "set auto\-virtual\-display" " on|off"
+GNOME Wayland: when a viewer connects, stream a virtual display made at the
+viewer's screen size and refresh rate, and turn the real monitors off until
+the last viewer leaves; their layout (positions, scale, rotation, modes,
+primary) is then restored. On by default. Applies from the next connection.
+.TP
 .BR \-\-version ", " \-v
 Print the version.
 .TP
@@ -89,6 +95,10 @@ Never fall back to OpenH264.
 .TP
 .I ~/.config/tailremote/
 Settings and the Direct Network token.
+.TP
+.I ~/.local/state/tailremote/display\-layout
+Monitor layout saved while the real monitors are off, so a host that stops
+uncleanly restores it at its next start.
 .TP
 .I /usr/lib/systemd/user/tailremote-host.service
 User service; enable with

@@ -308,6 +308,14 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
     tailhttp_send_error(conn, 404, "Not found", NULL, false);
 }
 
+/* Viewer's display refresh rate for a virtual display (default 60). */
+static int virtual_refresh_hz(const tr_jv_t *v) {
+    if (!tr_jv_is_int(v)) return 60;
+    int64_t hz = tr_jv_i64(v, 60);
+    if (hz < 30 || hz > 240) return 60;
+    return (int)hz;
+}
+
 static void compute_virtual_pixels(int logical_w, int logical_h, bool hidpi,
                                    int *pw_out, int *ph_out, float *scale_out) {
     int scale_int = hidpi ? 2 : 1;
@@ -383,9 +391,10 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         int w = (int)tr_jv_i64(tr_jv_get(body, "width"), 1920);
         int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
         bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
+        int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
         tr_json_free(body);
 
-        if (w < 640 || w > 7680 || h < 480 || h > 4320) {
+        if (w < 320 || w > 7680 || h < 240 || h > 4320) {
             tailhttp_send_error(conn, 400, "Invalid display dimensions", NULL, false);
             return;
         }
@@ -395,7 +404,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
         char out_name[64] = {0};
         pthread_mutex_lock(&host->vdisp_mu);
-        int ensure_rc = tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name));
+        int ensure_rc = tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name));
         if (ensure_rc != 0) {
             pthread_mutex_unlock(&host->vdisp_mu);
             tailhttp_send_error(conn, 500, "Could not create headless virtual display.", NULL, false);
@@ -467,9 +476,10 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             int w = (int)tr_jv_i64(tr_jv_get(body, "width"), 1920);
             int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
             bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
+            int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
             tr_json_free(body);
 
-            if (w < 640 || w > 7680 || h < 480 || h > 4320) {
+            if (w < 320 || w > 7680 || h < 240 || h > 4320) {
                 tailhttp_send_error(conn, 400, "Invalid display dimensions", NULL, false);
                 return;
             }
@@ -479,7 +489,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
             char out_name[64] = {0};
             pthread_mutex_lock(&host->vdisp_mu);
-            if (tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name)) != 0) {
+            if (tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name)) != 0) {
                 pthread_mutex_unlock(&host->vdisp_mu);
                 tailhttp_send_error(conn, 422, "Could not apply display mode.", NULL, false);
                 return;

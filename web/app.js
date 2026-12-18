@@ -349,6 +349,26 @@ function startViewer() {
       let next = host.displays.find((d) => d.id === id);
       const fellBackFromRoute = Boolean(routeID && !next);
       next ??= host.displays.find((d) => d.primary) || host.displays[0];
+      // Hosts with an automatic virtual display (Linux GNOME): stream a
+      // display made for this viewer's screen and refresh rate instead of a
+      // real monitor; the host turns its real monitors off meanwhile.
+      if (host.autoVirtualDisplay && next && !next.isVirtual) {
+        try {
+          await viewerHzReady;
+          if (!isSelectionCurrent(generation)) return;
+          const created = await api('/api/displays', 'POST', {
+            ...viewerMatchTarget(host.platform),
+            refreshHz: Math.round(viewerHz),
+          });
+          if (created?.id) {
+            next = created;
+            history.replaceState(null, '', '/display/' + encodeURIComponent(next.id));
+          }
+        } catch {
+          // Keep the real display if the host cannot create one.
+        }
+        if (!isSelectionCurrent(generation)) return;
+      }
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {

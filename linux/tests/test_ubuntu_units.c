@@ -20,6 +20,7 @@
 #include "portal/tr_portal.h"
 #include "tr_user_dirs.h"
 #include "host/tr_clipwatch.h"
+#include "gnome/tr_mutter_layout.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -417,7 +418,60 @@ static void test_x11_helpers(void) {
     tr_x11_blend_cursor(fr, 4, 4, 8, cur, 2, 2, 0, 0); /* stride too small: ignored */
 }
 
+static void test_monitor_layout(void) {
+    /* HCPC-like: landscape primary at 180 Hz, portrait (rotated) secondary at 75 Hz. */
+    tr_layout_t l;
+    memset(&l, 0, sizeof(l));
+    l.has_layout_mode = true;
+    l.layout_mode = 1;
+    l.n_lm = 2;
+    l.lm[0] = (tr_layout_lm_t){ .x = 0, .y = 0, .scale = 1.25, .transform = 0, .primary = true, .n_mon = 1 };
+    snprintf(l.lm[0].mon[0].connector, 64, "DP-1");
+    snprintf(l.lm[0].mon[0].mode_id, 64, "2560x1440@179.999");
+    l.lm[1] = (tr_layout_lm_t){ .x = 2048, .y = -200, .scale = 1.0, .transform = 1, .primary = false, .n_mon = 1 };
+    snprintf(l.lm[1].mon[0].connector, 64, "HDMI-1");
+    snprintf(l.lm[1].mon[0].mode_id, 64, "1600x900@74.977");
+    char text[1024];
+    CHECK(tr_layout_to_text(&l, text, sizeof(text)));
+    tr_layout_t r;
+    CHECK(tr_layout_from_text(text, &r));
+    CHECK(r.n_lm == 2 && r.has_layout_mode && r.layout_mode == 1);
+    CHECK(r.lm[0].primary && !r.lm[1].primary);
+    CHECK(r.lm[0].scale == 1.25 && r.lm[1].transform == 1);
+    CHECK(r.lm[1].x == 2048 && r.lm[1].y == -200);
+    CHECK(strcmp(r.lm[0].mon[0].mode_id, "2560x1440@179.999") == 0);
+    CHECK(strcmp(r.lm[1].mon[0].connector, "HDMI-1") == 0);
+    CHECK(tr_layout_has_connector(&r, "HDMI-1") && !tr_layout_has_connector(&r, "Meta-0"));
+    /* Round trip is exact. */
+    char text2[1024];
+    CHECK(tr_layout_to_text(&r, text2, sizeof(text2)) && strcmp(text, text2) == 0);
+    /* Too small a buffer fails instead of truncating. */
+    CHECK(!tr_layout_to_text(&l, text2, 40));
+
+    /* Malformed or hostile files are rejected. */
+    CHECK(!tr_layout_from_text("", &r));
+    CHECK(!tr_layout_from_text("tailremote-layout 2\nlm 0 0 1 0 1\nmon DP-1 m\n", &r));
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nmon DP-1 m\n", &r));            /* mon before lm */
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nlm 0 0 1 0 1\n", &r));          /* lm without mon */
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nlm 0 0 0 0 1\nmon A m\n", &r)); /* scale 0 */
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nlm 0 0 1 9 1\nmon A m\n", &r)); /* transform */
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nlm 0 0 1 0 1\nmon A m extra\n", &r));
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nlm 0 0 nan 0 1\nmon A m\n", &r));
+    CHECK(!tr_layout_from_text("tailremote-layout 1\nbogus\n", &r));
+    /* A mode id with a space cannot be written. */
+    snprintf(l.lm[0].mon[0].mode_id, 64, "bad id");
+    CHECK(!tr_layout_to_text(&l, text, sizeof(text)));
+
+    /* Scale choice for the lone virtual display. */
+    const double sc[] = { 1.0, 1.25, 1.5, 1.75, 2.0 };
+    CHECK(tr_layout_pick_scale(2.0, sc, 5) == 2.0);
+    CHECK(tr_layout_pick_scale(3.0, sc, 5) == 2.0);
+    CHECK(tr_layout_pick_scale(1.1, sc, 5) == 1.0);
+    CHECK(tr_layout_pick_scale(2.0, NULL, 0) == 1.0);
+}
+
 int main(void) {
+    test_monitor_layout();
     test_x11_helpers();
     test_desktop_decide();
     test_portal_helpers();

@@ -1,6 +1,8 @@
 #include "host/tr_clipwatch.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
+#include "gnome/tr_mutter.h"
+#include "tr_desktop.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -17,6 +19,9 @@
 #define TR_SESSION_CONNECT_TIMEOUT_MS 30000ULL
 #define TR_SESSION_REAP_DISCONN_MS    5000ULL
 #define TR_IDLE_VDISP_CLEANUP_MS      3000ULL
+/* While the real monitors are off for the virtual display, give a viewer
+ * that reloads or reconnects time to come back before they turn on again. */
+#define TR_IDLE_VDISP_SOLO_CLEANUP_MS 10000ULL
 
 static const char *detect_device_type(void) {
     DIR *dir = opendir("/sys/class/power_supply");
@@ -394,7 +399,8 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
         } else if (host->idle_since_ms == 0) {
             host->idle_since_ms = now;
         } else if (now >= host->idle_since_ms &&
-                   (now - host->idle_since_ms) >= TR_IDLE_VDISP_CLEANUP_MS) {
+                   (now - host->idle_since_ms) >=
+                       (tr_mutter_display_saved() ? TR_IDLE_VDISP_SOLO_CLEANUP_MS : TR_IDLE_VDISP_CLEANUP_MS)) {
             snprintf(vdisp, sizeof(vdisp), "%s", host->headless_name);
             host->headless_name[0] = '\0';
             host->dynamic_headless = false;
@@ -622,6 +628,8 @@ int tr_host_start(tr_host_t *host) {
         host->reaper_started = true;
     }
     tr_clipwatch_start(host);
+    /* Real monitors left off by a host that did not exit cleanly. */
+    if (tr_desktop_backend() == TR_DESKTOP_GNOME) tr_mutter_display_restore_stale();
 
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);

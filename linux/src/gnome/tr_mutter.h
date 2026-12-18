@@ -108,6 +108,23 @@ bool tr_mutter_virtual_exists(const char *name);
 /* Map Mutter connector -> virtual name, if it is ours. */
 bool tr_mutter_virtual_name_for_connector(const char *connector, char *out, size_t cap);
 
+/* ---- Real monitors off while a virtual display is the only output ---- */
+/* Save the current monitor layout (real monitors only) unless one is saved
+ * already; also written to $XDG_STATE_HOME/tailremote/display-layout (0600)
+ * so a later host start can restore it after a crash. Call before creating
+ * the virtual monitor: Mutter rearranges the real monitors when it appears. */
+int  tr_mutter_display_save(void);
+/* Make the named virtual monitor the only, primary output at want_scale
+ * (closest supported scale). Temporary config: monitors.xml is untouched. */
+int  tr_mutter_display_solo(const char *virtual_name, double want_scale);
+/* Re-apply the saved layout (exact positions, scale, rotation, modes,
+ * primary) once no TailRemote virtual monitor is left, then forget it.
+ * Returns 0 if nothing was saved. */
+int  tr_mutter_display_restore(void);
+bool tr_mutter_display_saved(void);
+/* Host start: restore a layout left saved by a host that did not exit cleanly. */
+void tr_mutter_display_restore_stale(void);
+
 /* ---- Pure helpers (unit-tested) ---- */
 /* Map viewer button index (0=left,1=middle,2=right,3=back,4=forward) to evdev BTN_*. */
 int32_t tr_mutter_button_code(uint32_t button_index);

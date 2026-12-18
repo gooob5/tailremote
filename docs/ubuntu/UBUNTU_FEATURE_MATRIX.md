@@ -56,9 +56,10 @@ E2E counts differ between rows because the checks are conditional:
 | Upload to Downloads (localized XDG dir), path traversal blocked | E2E | E2E | E2E | E2E |
 | Audio (Opus; host tone reaches the viewer) | E2E | E2E | E2E | E2E |
 | Virtual displays (create, stream, delete) | E2E | No | No | No |
+| Automatic virtual display: real monitors off, exact layout restore, recovery after a crash | E2E (two monitors, one rotated) | No | No | No |
 | Reconnect after browser reload | E2E | E2E | E2E | E2E |
 | Recover after host restart | E2E | E2E | E2E | E2E |
-| Multiple monitors | Not verified (VMs have one) | Not verified | Not verified | Not verified |
+| Multiple monitors | Layout save and restore with two headless monitors (E2E); real hardware not verified | Not verified | Not verified | Not verified |
 | Panel UI | Starts (process check) | No (Wayland only) | Starts (process check) | No; CLI hint shown |
 | Hardware encode (VA-API) | Not verified | Not verified | Not verified | Not verified |
 | Hardware encode (NVENC) | HW | Not verified | Not verified | Not verified |

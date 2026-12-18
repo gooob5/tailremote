@@ -174,6 +174,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_pw_video.c
   src/capture/tr_capture_gnome.c
   src/gnome/tr_mutter.c
+  src/gnome/tr_mutter_layout.c
   src/gnome/tr_clipboard_gnome.c
   src/input/tr_input_gnome.c
   src/portal/tr_portal.c
@@ -422,6 +423,7 @@ endif()
 if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
+    src/gnome/tr_mutter_layout.c
     src/tr_user_dirs.c
     src/host/tr_clipwatch_util.c
     src/gnome/tr_gnome_util.c
@@ -470,6 +472,9 @@ if(BUILD_TESTING AND TR_HAS_GNOME)
   add_executable(test_gnome_live
     tests/test_gnome_live.c
     src/gnome/tr_mutter.c
+    src/gnome/tr_mutter_layout.c
+    src/tr_settings.c
+    src/tr_json.c
     src/gnome/tr_gnome_util.c
     src/capture/tr_pw_video.c
   )
@@ -480,7 +485,7 @@ if(BUILD_TESTING AND TR_HAS_GNOME)
   target_compile_definitions(test_gnome_live PRIVATE _GNU_SOURCE
     TAILREMOTE_HAS_PIPEWIRE=1 TAILREMOTE_HAS_GNOME=1)
   target_compile_options(test_gnome_live PRIVATE -Wall -Wextra -Werror)
-  target_link_libraries(test_gnome_live PRIVATE PkgConfig::PIPEWIRE PkgConfig::LIBSYSTEMD pthread)
+  target_link_libraries(test_gnome_live PRIVATE PkgConfig::PIPEWIRE PkgConfig::LIBSYSTEMD pthread m)
   # Skips (77) outside GNOME; run under tests/ubuntu/run-in-gnome-headless.sh for coverage.
   add_test(NAME test_gnome_live COMMAND test_gnome_live)
   set_tests_properties(test_gnome_live PROPERTIES SKIP_RETURN_CODE 77 LABELS "ubuntu;live")

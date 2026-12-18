@@ -164,6 +164,23 @@ GNOME Shell's top bar shows a sharing indicator.
   `RecordVirtual`, and they appear in GNOME Settings > Displays while in use.
   GNOME on Xorg cannot create them, and the host reports
   `virtualDisplays: false` there.
+- **Automatic virtual display** (GNOME Wayland, on by default). When a viewer
+  connects, the host makes a virtual display at the viewer's screen size and
+  refresh rate and streams that. The real monitors turn off meanwhile, so
+  windows open where you can see them and nothing is left on show at the
+  desk. About 10 seconds after the last viewer leaves (closing the tab, not a
+  reload), the virtual display goes away and the real monitors come back with
+  their previous layout: positions, scale, rotation, modes and primary. If
+  the host stops while the monitors are off, it restores them at its next
+  start. Turn it off with `tailremote set auto-virtual-display off`; the
+  display menu still offers a virtual display by hand.
+  - The refresh rate follows the viewer on GNOME 50 (Ubuntu 26.04), for
+    example 120 Hz for a ProMotion Mac. GNOME 46 (Ubuntu 24.04) makes virtual
+    monitors at 60 Hz only.
+  - With several viewers at once, they share the one virtual display, sized
+    for the viewer that connected first.
+  - The layout change is temporary: GNOME's `monitors.xml` is not touched,
+    and no "Keep changes?" dialog appears.
 - **GNOME 50 (Ubuntu 26.04)** has no Xorg session. The host uses the Wayland
   path.
 - Input goes through the host's RemoteDesktop session's virtual pointer and

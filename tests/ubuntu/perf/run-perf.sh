@@ -48,6 +48,9 @@ rss_kb() { awk '/^VmRSS/{print $2}' "/proc/$1/status"; }
 hwm_kb() { awk '/^VmHWM/{print $2}' "/proc/$1/status"; }
 
 t_start=$(date +%s%N)
+# Measure the session's own monitor (the automatic virtual display is off).
+mkdir -p "$WORK/home/.config/tailremote"
+printf '{"autoVirtualDisplay":%s}\n' "${TR_AUTO_VD:-false}" > "$WORK/home/.config/tailremote/settings.json"
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
   "$BIN" up --direct --token "$TOKEN" --no-serve --port 7443 --web-dir "$ROOT/web" >"$WORK/host.log" 2>&1 &
 HPID=$!

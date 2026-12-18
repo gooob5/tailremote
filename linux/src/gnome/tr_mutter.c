@@ -18,8 +18,11 @@
 #include <unistd.h>
 
 #ifdef TAILREMOTE_HAS_GNOME
+#include <sys/stat.h>
 #include <systemd/sd-bus.h>
 #include "capture/tr_pw_video.h"
+#include "gnome/tr_mutter_layout.h"
+#include "tr_settings.h"
 #endif
 
 /* linux/input-event-codes.h values; kept local to avoid a kernel-header dependency. */
@@ -59,6 +62,11 @@ int tr_mutter_virtual_set_sink(const char *n, tr_frame_cb c, void *u) { (void)n;
 void tr_mutter_virtual_request_settle(const char *n) { (void)n; }
 bool tr_mutter_virtual_exists(const char *n) { (void)n; return false; }
 bool tr_mutter_virtual_name_for_connector(const char *c, char *o, size_t n) { (void)c; (void)o; (void)n; return false; }
+int tr_mutter_display_save(void) { return -1; }
+int tr_mutter_display_solo(const char *n, double s) { (void)n; (void)s; return -1; }
+int tr_mutter_display_restore(void) { return 0; }
+bool tr_mutter_display_saved(void) { return false; }
+void tr_mutter_display_restore_stale(void) {}
 
 #else
 
@@ -1155,6 +1163,426 @@ int tr_mutter_list_displays(tr_display_t *out, int max_out) {
     int n = 0;
     if (get_state(mons, 16, out, max_out, &n) < 0) return -1;
     return n;
+}
+
+/* ---------------- Real monitors off / exact restore ---------------- */
+
+#define LAY_MAX_MON    16
+#define LAY_MAX_MODES  96
+#define LAY_MAX_SCALES 16
+
+typedef struct {
+    char   connector[64];
+    char   cur_mode[64];
+    double scales[LAY_MAX_SCALES]; /* supported scales of the current mode */
+    int    n_scales;
+    char   modes[LAY_MAX_MODES][64];
+    int    n_modes;
+} lay_mon_t;
+
+typedef struct {
+    uint32_t    serial;
+    tr_layout_t layout;            /* every logical monitor, virtual ones included */
+    lay_mon_t   mons[LAY_MAX_MON];
+    int         n_mons;
+    bool        supports_layout_mode;
+} lay_state_t;
+
+static pthread_mutex_t g_disp_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool            g_disp_saved;
+static tr_layout_t     g_disp_layout;
+
+static int read_layout(sd_bus *bus, lay_state_t *st) {
+    memset(st, 0, sizeof(*st));
+    sd_bus_message *rep = NULL;
+    int r = sd_bus_call_method(bus, DC_BUS, DC_PATH, DC_IFACE, "GetCurrentState", NULL, &rep, "");
+    if (r < 0) return r;
+    r = sd_bus_message_read(rep, "u", &st->serial);
+    if (r < 0) goto out;
+    r = sd_bus_message_enter_container(rep, 'a', "((ssss)a(siiddada{sv})a{sv})");
+    if (r < 0) goto out;
+    while (sd_bus_message_enter_container(rep, 'r', "(ssss)a(siiddada{sv})a{sv}") > 0) {
+        const char *conn, *vendor, *product, *ser;
+        sd_bus_message_read(rep, "(ssss)", &conn, &vendor, &product, &ser);
+        lay_mon_t *m = st->n_mons < LAY_MAX_MON ? &st->mons[st->n_mons] : NULL;
+        if (m) str_copy(m->connector, sizeof(m->connector), conn);
+        sd_bus_message_enter_container(rep, 'a', "(siiddada{sv})");
+        while (sd_bus_message_enter_container(rep, 'r', "siiddada{sv}") > 0) {
+            const char *mode_id;
+            int32_t w, h;
+            double refresh, pscale;
+            sd_bus_message_read(rep, "siidd", &mode_id, &w, &h, &refresh, &pscale);
+            double scales[LAY_MAX_SCALES];
+            int ns = 0;
+            sd_bus_message_enter_container(rep, 'a', "d");
+            double sc;
+            while (sd_bus_message_read(rep, "d", &sc) > 0) {
+                if (ns < LAY_MAX_SCALES) scales[ns++] = sc;
+            }
+            sd_bus_message_exit_container(rep);
+            bool current = false;
+            sd_bus_message_enter_container(rep, 'a', "{sv}");
+            while (sd_bus_message_enter_container(rep, 'e', "sv") > 0) {
+                const char *k;
+                sd_bus_message_read(rep, "s", &k);
+                if (strcmp(k, "is-current") == 0) {
+                    int b = 0;
+                    sd_bus_message_read(rep, "v", "b", &b);
+                    current = b != 0;
+                } else {
+                    sd_bus_message_skip(rep, "v");
+                }
+                sd_bus_message_exit_container(rep);
+            }
+            sd_bus_message_exit_container(rep);
+            sd_bus_message_exit_container(rep);
+            if (m) {
+                if (m->n_modes < LAY_MAX_MODES) str_copy(m->modes[m->n_modes++], 64, mode_id);
+                if (current) {
+                    str_copy(m->cur_mode, sizeof(m->cur_mode), mode_id);
+                    memcpy(m->scales, scales, sizeof(double) * (size_t)ns);
+                    m->n_scales = ns;
+                }
+            }
+        }
+        sd_bus_message_exit_container(rep);
+        sd_bus_message_skip(rep, "a{sv}");
+        sd_bus_message_exit_container(rep);
+        if (m) st->n_mons++;
+    }
+    sd_bus_message_exit_container(rep);
+
+    r = sd_bus_message_enter_container(rep, 'a', "(iiduba(ssss)a{sv})");
+    if (r < 0) goto out;
+    while (sd_bus_message_enter_container(rep, 'r', "iiduba(ssss)a{sv}") > 0) {
+        int32_t x, y;
+        double scale;
+        uint32_t transform;
+        int primary;
+        sd_bus_message_read(rep, "iidub", &x, &y, &scale, &transform, &primary);
+        tr_layout_lm_t *lm = st->layout.n_lm < TR_LAYOUT_MAX_LM ? &st->layout.lm[st->layout.n_lm] : NULL;
+        if (lm) {
+            memset(lm, 0, sizeof(*lm));
+            lm->x = x;
+            lm->y = y;
+            lm->scale = scale;
+            lm->transform = transform;
+            lm->primary = primary != 0;
+        }
+        sd_bus_message_enter_container(rep, 'a', "(ssss)");
+        const char *conn, *v2, *p2, *s2;
+        while (sd_bus_message_read(rep, "(ssss)", &conn, &v2, &p2, &s2) > 0) {
+            if (!lm || lm->n_mon >= TR_LAYOUT_MAX_MON) continue;
+            const char *mode = "";
+            for (int i = 0; i < st->n_mons; i++) {
+                if (strcmp(st->mons[i].connector, conn) == 0) { mode = st->mons[i].cur_mode; break; }
+            }
+            str_copy(lm->mon[lm->n_mon].connector, 64, conn);
+            str_copy(lm->mon[lm->n_mon].mode_id, 64, mode);
+            lm->n_mon++;
+        }
+        sd_bus_message_exit_container(rep);
+        sd_bus_message_skip(rep, "a{sv}");
+        sd_bus_message_exit_container(rep);
+        if (lm && lm->n_mon > 0) st->layout.n_lm++;
+    }
+    sd_bus_message_exit_container(rep);
+
+    r = sd_bus_message_enter_container(rep, 'a', "{sv}");
+    if (r < 0) goto out;
+    while (sd_bus_message_enter_container(rep, 'e', "sv") > 0) {
+        const char *k;
+        sd_bus_message_read(rep, "s", &k);
+        if (strcmp(k, "layout-mode") == 0) {
+            uint32_t u = 0;
+            if (sd_bus_message_read(rep, "v", "u", &u) >= 0) {
+                st->layout.has_layout_mode = true;
+                st->layout.layout_mode = u;
+            }
+        } else if (strcmp(k, "supports-changing-layout-mode") == 0) {
+            int b = 0;
+            if (sd_bus_message_read(rep, "v", "b", &b) >= 0) st->supports_layout_mode = b != 0;
+        } else {
+            sd_bus_message_skip(rep, "v");
+        }
+        sd_bus_message_exit_container(rep);
+    }
+    sd_bus_message_exit_container(rep);
+    r = 0;
+out:
+    sd_bus_message_unref(rep);
+    return r;
+}
+
+/* ApplyMonitorsConfig(u serial, u method, a(iiduba(ssa{sv})) lms, a{sv} props); method 1 = temporary. */
+static int apply_layout(sd_bus *bus, uint32_t serial, const tr_layout_t *l, bool supports_layout_mode) {
+    sd_bus_message *m = NULL;
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    int r = sd_bus_message_new_method_call(bus, &m, DC_BUS, DC_PATH, DC_IFACE, "ApplyMonitorsConfig");
+    if (r < 0) return r;
+    r = sd_bus_message_append(m, "uu", serial, (uint32_t)1);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'a', "(iiduba(ssa{sv}))");
+    for (int i = 0; r >= 0 && i < l->n_lm; i++) {
+        const tr_layout_lm_t *lm = &l->lm[i];
+        r = sd_bus_message_open_container(m, 'r', "iiduba(ssa{sv})");
+        if (r >= 0) r = sd_bus_message_append(m, "iidub", lm->x, lm->y, lm->scale, lm->transform, (int)lm->primary);
+        if (r >= 0) r = sd_bus_message_open_container(m, 'a', "(ssa{sv})");
+        for (int j = 0; r >= 0 && j < lm->n_mon; j++) {
+            r = sd_bus_message_open_container(m, 'r', "ssa{sv}");
+            if (r >= 0) r = sd_bus_message_append(m, "ss", lm->mon[j].connector, lm->mon[j].mode_id);
+            if (r >= 0) r = sd_bus_message_open_container(m, 'a', "{sv}");
+            if (r >= 0) r = sd_bus_message_close_container(m);
+            if (r >= 0) r = sd_bus_message_close_container(m);
+        }
+        if (r >= 0) r = sd_bus_message_close_container(m);
+        if (r >= 0) r = sd_bus_message_close_container(m);
+    }
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'a', "{sv}");
+    if (r >= 0 && supports_layout_mode && l->has_layout_mode) r = append_kv_u(m, "layout-mode", l->layout_mode);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_call(bus, m, 5 * 1000000ULL, &err, NULL);
+    if (r < 0) {
+        fprintf(stderr, "[tailremote] mutter: ApplyMonitorsConfig failed: %s\n",
+                err.message ? err.message : strerror(-r));
+    }
+    sd_bus_error_free(&err);
+    sd_bus_message_unref(m);
+    return r;
+}
+
+static bool layout_state_path(char *out, size_t cap) {
+    const char *xdg = getenv("XDG_STATE_HOME");
+    const char *home = getenv("HOME");
+    int n;
+    if (xdg && xdg[0] == '/') n = snprintf(out, cap, "%s/tailremote/display-layout", xdg);
+    else if (home && home[0] == '/') n = snprintf(out, cap, "%s/.local/state/tailremote/display-layout", home);
+    else return false;
+    return n > 0 && (size_t)n < cap;
+}
+
+static void layout_file_write(const tr_layout_t *l) {
+    char path[512], text[4096];
+    if (!layout_state_path(path, sizeof(path)) || !tr_layout_to_text(l, text, sizeof(text))) return;
+    char dir[512];
+    str_copy(dir, sizeof(dir), path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = '\0';
+    char parent[512];
+    str_copy(parent, sizeof(parent), dir);
+    char *ps = strrchr(parent, '/');
+    if (ps) { *ps = '\0'; (void)mkdir(parent, 0700); }
+    (void)mkdir(dir, 0700);
+    (void)tr_settings_write_atomic_0600(path, text, strlen(text));
+}
+
+static void layout_file_remove(void) {
+    char path[512];
+    if (layout_state_path(path, sizeof(path))) (void)unlink(path);
+}
+
+static bool is_tailremote_connector(const char *conn) {
+    char name[64];
+    return tr_mutter_virtual_name_for_connector(conn, name, sizeof(name));
+}
+
+int tr_mutter_display_save(void) {
+    pthread_mutex_lock(&g_disp_mu);
+    if (g_disp_saved) {
+        pthread_mutex_unlock(&g_disp_mu);
+        return 0;
+    }
+    sd_bus *bus = NULL;
+    int r = sd_bus_open_user(&bus);
+    lay_state_t *st = calloc(1, sizeof(*st));
+    if (r >= 0 && st) r = read_layout(bus, st);
+    else if (r >= 0) r = -ENOMEM;
+    if (r >= 0) {
+        /* Keep real monitors only; an existing TailRemote virtual display is
+         * not part of the layout to come back to. */
+        tr_layout_t keep = st->layout;
+        keep.n_lm = 0;
+        for (int i = 0; i < st->layout.n_lm; i++) {
+            tr_layout_lm_t lm = st->layout.lm[i];
+            int n = 0;
+            for (int j = 0; j < lm.n_mon; j++) {
+                if (!is_tailremote_connector(lm.mon[j].connector) && lm.mon[j].mode_id[0]) lm.mon[n++] = lm.mon[j];
+            }
+            lm.n_mon = n;
+            if (n > 0) keep.lm[keep.n_lm++] = lm;
+        }
+        if (keep.n_lm > 0) {
+            g_disp_layout = keep;
+            g_disp_saved = true;
+            layout_file_write(&keep);
+        } else {
+            r = -ENOENT;
+        }
+    }
+    free(st);
+    sd_bus_flush_close_unref(bus);
+    pthread_mutex_unlock(&g_disp_mu);
+    return r < 0 ? r : 0;
+}
+
+int tr_mutter_display_solo(const char *virtual_name, double want_scale) {
+    char conn[64] = "";
+    pthread_mutex_lock(&g_virt_mu);
+    virt_t *v = virtual_name ? virt_find_locked(virtual_name) : NULL;
+    if (v) str_copy(conn, sizeof(conn), v->connector);
+    pthread_mutex_unlock(&g_virt_mu);
+    if (!conn[0]) return -1;
+
+    sd_bus *bus = NULL;
+    int r = sd_bus_open_user(&bus);
+    if (r < 0) return r;
+    lay_state_t *st = calloc(1, sizeof(*st));
+    if (!st) {
+        sd_bus_flush_close_unref(bus);
+        return -ENOMEM;
+    }
+    r = -1;
+    /* The new monitor's mode shows up once its stream is negotiated. */
+    for (int tries = 0; tries < 30; tries++) {
+        if (read_layout(bus, st) >= 0) {
+            const lay_mon_t *vm = NULL;
+            for (int i = 0; i < st->n_mons; i++) {
+                if (strcmp(st->mons[i].connector, conn) == 0) { vm = &st->mons[i]; break; }
+            }
+            if (vm && vm->cur_mode[0]) {
+                tr_layout_t solo;
+                memset(&solo, 0, sizeof(solo));
+                solo.n_lm = 1;
+                solo.lm[0].scale = tr_layout_pick_scale(want_scale > 0 ? want_scale : 1.0, vm->scales, vm->n_scales);
+                solo.lm[0].primary = true;
+                solo.lm[0].n_mon = 1;
+                str_copy(solo.lm[0].mon[0].connector, 64, conn);
+                str_copy(solo.lm[0].mon[0].mode_id, 64, vm->cur_mode);
+                solo.has_layout_mode = st->layout.has_layout_mode;
+                solo.layout_mode = st->layout.layout_mode;
+                r = apply_layout(bus, st->serial, &solo, st->supports_layout_mode);
+                if (r >= 0) break;
+            }
+        }
+        usleep(100000);
+    }
+    free(st);
+    sd_bus_flush_close_unref(bus);
+    return r < 0 ? r : 0;
+}
+
+/* Drop monitors that are gone or whose saved mode no longer exists; keep one primary. */
+static void layout_fit_to_state(tr_layout_t *l, const lay_state_t *st) {
+    int nl = 0;
+    bool have_primary = false;
+    for (int i = 0; i < l->n_lm; i++) {
+        tr_layout_lm_t lm = l->lm[i];
+        int n = 0;
+        for (int j = 0; j < lm.n_mon; j++) {
+            const lay_mon_t *m = NULL;
+            for (int k = 0; k < st->n_mons; k++) {
+                if (strcmp(st->mons[k].connector, lm.mon[j].connector) == 0) { m = &st->mons[k]; break; }
+            }
+            if (!m) continue;
+            bool mode_ok = false;
+            for (int k = 0; k < m->n_modes; k++) {
+                if (strcmp(m->modes[k], lm.mon[j].mode_id) == 0) { mode_ok = true; break; }
+            }
+            if (!mode_ok) {
+                if (!m->cur_mode[0]) continue;
+                str_copy(lm.mon[j].mode_id, 64, m->cur_mode);
+            }
+            lm.mon[n++] = lm.mon[j];
+        }
+        lm.n_mon = n;
+        if (n == 0) continue;
+        if (lm.primary) {
+            if (have_primary) lm.primary = false;
+            have_primary = true;
+        }
+        l->lm[nl++] = lm;
+    }
+    l->n_lm = nl;
+    if (nl > 0 && !have_primary) l->lm[0].primary = true;
+}
+
+static int restore_locked(void) {
+    if (!g_disp_saved) return 0;
+    sd_bus *bus = NULL;
+    int r = sd_bus_open_user(&bus);
+    if (r < 0) return r;
+    lay_state_t *st = calloc(1, sizeof(*st));
+    if (!st) {
+        sd_bus_flush_close_unref(bus);
+        return -ENOMEM;
+    }
+    r = -1;
+    for (int tries = 0; tries < 40; tries++) {
+        if (read_layout(bus, st) < 0) {
+            usleep(100000);
+            continue;
+        }
+        /* Wait until no TailRemote virtual monitor is left. */
+        bool virt_left = false;
+        for (int i = 0; i < st->n_mons; i++) {
+            if (is_tailremote_connector(st->mons[i].connector)) { virt_left = true; break; }
+        }
+        if (virt_left) {
+            usleep(100000);
+            continue;
+        }
+        tr_layout_t want = g_disp_layout;
+        layout_fit_to_state(&want, st);
+        if (want.n_lm == 0) {
+            r = 0; /* the saved monitors are gone: leave Mutter's choice */
+            break;
+        }
+        r = apply_layout(bus, st->serial, &want, st->supports_layout_mode);
+        if (r >= 0) break;
+        usleep(200000); /* serial raced a hotplug: read again */
+    }
+    if (r >= 0) {
+        g_disp_saved = false;
+        layout_file_remove();
+    }
+    free(st);
+    sd_bus_flush_close_unref(bus);
+    return r < 0 ? r : 0;
+}
+
+int tr_mutter_display_restore(void) {
+    pthread_mutex_lock(&g_disp_mu);
+    int r = restore_locked();
+    pthread_mutex_unlock(&g_disp_mu);
+    return r;
+}
+
+bool tr_mutter_display_saved(void) {
+    pthread_mutex_lock(&g_disp_mu);
+    bool s = g_disp_saved;
+    pthread_mutex_unlock(&g_disp_mu);
+    return s;
+}
+
+void tr_mutter_display_restore_stale(void) {
+    char path[512];
+    if (!layout_state_path(path, sizeof(path))) return;
+    FILE *f = fopen(path, "re");
+    if (!f) return;
+    char text[4096];
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    pthread_mutex_lock(&g_disp_mu);
+    if (!g_disp_saved && tr_layout_from_text(text, &g_disp_layout)) {
+        g_disp_saved = true;
+        fprintf(stderr, "[tailremote] mutter: restoring the monitor layout saved before an unclean exit\n");
+        (void)restore_locked();
+    } else if (!g_disp_saved) {
+        layout_file_remove();
+    }
+    pthread_mutex_unlock(&g_disp_mu);
 }
 
 #endif /* TAILREMOTE_HAS_GNOME */
