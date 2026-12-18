@@ -5,7 +5,6 @@ import { installGameInput } from './game-input.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
-import { installStatsHook } from './stats-hook.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -89,17 +88,14 @@ function startViewer() {
   document.body.classList.add('view-mode');
   $('viewer').hidden = false;
   const video = $('screen');
-  // A Steam Deck: its screen is a fixed 1280x800, so the host makes a virtual
-  // display of exactly that, turns its own monitors off meanwhile, and the
-  // touchscreen taps where it touches (not as a trackpad). Chrome on the Deck
-  // can report no touch points and no coarse pointer (gamescope turns taps
-  // into mouse input), so a Deck viewer is a touch viewer whatever it reports.
-  const deckViewer = isDeckViewer(launch, screen.width, screen.height, navigator.maxTouchPoints || 0);
   const touchViewer =
-    deckViewer ||
     matchMedia('(pointer: coarse)').matches ||
     (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
-  const phoneViewer = touchViewer && !deckViewer && Math.min(screen.width, screen.height) < 600;
+  const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
+  // A Steam Deck viewer gets its own virtual display of exactly its screen (1280x800)
+  // with the host's real monitors off, whether it opens plain HCPC or Steam Big
+  // Picture. The controls are not touched: the Deck's inputs work as before.
+  const deckViewer = !phoneViewer && isDeckViewer(launch, screen.width, screen.height);
   const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true;
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
@@ -371,9 +367,8 @@ function startViewer() {
         try {
           await viewerHzReady;
           if (!isSelectionCurrent(generation)) return;
-          const forDeck = wantsDeckDisplay();
           const created = await api('/api/displays', 'POST', {
-            ...(forDeck ? { ...deckDisplaySize(launch), hiDPI: false, solo: true } : viewerMatchTarget(host.platform)),
+            ...(wantsDeckDisplay() ? { ...deckDisplaySize(launch), hiDPI: false, solo: true } : viewerMatchTarget(host.platform)),
             refreshHz: Math.round(viewerHz),
           });
           if (created?.id) {
@@ -447,8 +442,6 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
-    // The Deck's screen is touched where the picture is, not driven as a trackpad.
-    if (deckViewer && saved.touch === undefined) prefs.touch = 'direct';
     if (launch.game) {
       // Game streaming: sound on, full quality, highest frame rate.
       prefs.audio = true;
@@ -699,15 +692,6 @@ function startViewer() {
       : undefined,
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
-    alwaysShow: launch.game,
-    refreshHost: async () => {
-      host = await api('/api/status');
-    },
-  });
-  installStatsHook({
-    getSession: () => current,
-    fetchHost: (id) => api('/api/sessions/' + encodeURIComponent(id) + '/stats'),
-    hud: launch.hud,
   });
   game = installGameInput({
     stage,

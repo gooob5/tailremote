@@ -6,8 +6,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <sys/wait.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -26,12 +26,7 @@
 #include "gnome/tr_mutter_layout.h"
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
-#include "input/tr_vusb_deck.h"
-#include "tr_setup_controller.h"
-#include <sys/socket.h>
-#include <poll.h>
 #include "host/tr_steam.h"
-#include "host/tr_stream_watch.h"
 #include <linux/input.h>
 
 static int g_checks, g_fail;
@@ -634,149 +629,6 @@ static void test_steamdeck(void) {
     CHECK(out[0] == 0 && out[63] == 0);
 }
 
-/* The kernel's side of a USB/IP link: send CMD_SUBMIT / CMD_UNLINK, read replies. */
-static void vu_put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = (uint8_t)v; }
-static uint32_t vu_get32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
-static bool vu_read(int fd, uint8_t *b, size_t n) {
-    size_t got = 0;
-    while (got < n) {
-        struct pollfd p = { .fd = fd, .events = POLLIN };
-        if (poll(&p, 1, 2000) <= 0) return false;
-        ssize_t k = recv(fd, b + got, n - got, 0);
-        if (k <= 0) return false;
-        got += (size_t)k;
-    }
-    return true;
-}
-static bool vu_submit(int fd, uint32_t seq, uint32_t dir, uint32_t ep, int32_t tlen, const uint8_t *setup,
-                      const uint8_t *data, size_t dlen) {
-    uint8_t h[48] = { 0 };
-    vu_put32(h, 1); vu_put32(h + 4, seq); vu_put32(h + 8, 0x10002); vu_put32(h + 12, dir); vu_put32(h + 16, ep);
-    vu_put32(h + 24, (uint32_t)tlen);
-    vu_put32(h + 32, 0xffffffffu);
-    if (setup) memcpy(h + 40, setup, 8);
-    uint8_t buf[48 + 128];
-    memcpy(buf, h, 48);
-    if (dlen) memcpy(buf + 48, data, dlen);
-    return send(fd, buf, 48 + dlen, MSG_NOSIGNAL) == (ssize_t)(48 + dlen);
-}
-/* Reply header + payload (actual_length bytes for an IN transfer). */
-static int vu_reply(int fd, uint32_t *seq, int32_t *status, uint8_t *data, size_t cap, int expect_data) {
-    uint8_t h[48];
-    if (!vu_read(fd, h, 48)) return -1;
-    if (seq) *seq = vu_get32(h + 4);
-    if (status) *status = (int32_t)vu_get32(h + 20);
-    uint32_t cmd = vu_get32(h);
-    if (cmd != 3) return cmd == 4 ? 0 : -1;
-    uint32_t actual = vu_get32(h + 24);
-    if (expect_data && actual) {
-        if (actual > cap || !vu_read(fd, data, actual)) return -1;
-    }
-    return (int)actual;
-}
-static int vu_control(int fd, uint32_t seq, const uint8_t setup[8], const uint8_t *out_data, size_t out_len,
-                      int32_t *status, uint8_t *data, size_t cap) {
-    bool in = setup[0] & 0x80;
-    uint16_t wlen = (uint16_t)(setup[6] | (setup[7] << 8));
-    if (!vu_submit(fd, seq, in ? 1 : 0, 0, wlen, setup, out_data, out_len)) return -1;
-    return vu_reply(fd, NULL, status, data, cap, in);
-}
-
-static void test_vusb(void) {
-    uint8_t dev[64], cfg[128];
-    CHECK(tr_vusb_device_descriptor(dev, sizeof(dev)) == 18);
-    CHECK(dev[8] == 0xde && dev[9] == 0x28 && dev[10] == 0x05 && dev[11] == 0x12);
-    size_t cl = tr_vusb_config_descriptor(cfg, sizeof(cfg));
-    CHECK(cl == 9 + 3 * 25 && cfg[2] == cl && cfg[4] == 3);
-    CHECK(cfg[9 + 25 * 2 + 2] == 2 && cfg[9 + 25 * 2 + 5] == 3); /* interface 2 is HID */
-    CHECK(cfg[9 + 25 * 2 + 9 + 6] == 0x22);
-    CHECK(cfg[9 + 25 * 2 + 18 + 2] == 0x83);                     /* its endpoint */
-    uint8_t str[64];
-    CHECK(tr_vusb_string_descriptor(0, str, sizeof(str)) == 4);
-    size_t sl = tr_vusb_string_descriptor(2, str, sizeof(str));
-    CHECK(sl == 2 + 2 * strlen("Steam Deck Controller") && str[2] == 'S' && str[3] == 0);
-    CHECK(tr_vusb_string_descriptor(9, str, sizeof(str)) == 0);
-
-    int sv[2];
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
-    uint8_t attrs[64] = { 0x83, 0x05, 0x01, 0x05, 0x12, 0x00, 0x00, 0xAA };
-    tr_vusb_deck_t *d = tr_vusb_create_on_fd(sv[1], attrs, 64, NULL, 0);
-    CHECK(d != NULL);
-    int k = sv[0];
-    uint8_t buf[256];
-    int32_t st = 99;
-
-    const uint8_t get_dev[8] = { 0x80, 6, 0, 1, 0, 0, 64, 0 };
-    CHECK(vu_control(k, 1, get_dev, NULL, 0, &st, buf, sizeof(buf)) == 18 && st == 0 && buf[1] == 1);
-    const uint8_t get_cfg_short[8] = { 0x80, 6, 0, 2, 0, 0, 9, 0 };
-    CHECK(vu_control(k, 2, get_cfg_short, NULL, 0, &st, buf, sizeof(buf)) == 9 && buf[2] == cl);
-    const uint8_t get_cfg[8] = { 0x80, 6, 0, 2, 0, 0, 255, 0 };
-    CHECK(vu_control(k, 3, get_cfg, NULL, 0, &st, buf, sizeof(buf)) == (int)cl && memcmp(buf, cfg, cl) == 0);
-    const uint8_t set_cfg[8] = { 0x00, 9, 1, 0, 0, 0, 0, 0 };
-    CHECK(vu_control(k, 4, set_cfg, NULL, 0, &st, buf, sizeof(buf)) == 0 && st == 0);
-    /* The controller interface's report descriptor is the Deck descriptor. */
-    size_t dl = 0;
-    const uint8_t *desc = tr_steamdeck_descriptor(&dl);
-    const uint8_t get_rd[8] = { 0x81, 6, 0, 0x22, 2, 0, 255, 0 };
-    CHECK(vu_control(k, 5, get_rd, NULL, 0, &st, buf, sizeof(buf)) == (int)dl && memcmp(buf, desc, dl) == 0);
-    /* Keyboard and mouse interfaces exist too. */
-    const uint8_t get_kbd[8] = { 0x81, 6, 0, 0x22, 0, 0, 255, 0 };
-    CHECK(vu_control(k, 6, get_kbd, NULL, 0, &st, buf, sizeof(buf)) == 63 && buf[0] == 0x05);
-    /* A request it does not know is stalled, not answered. */
-    const uint8_t weird[8] = { 0xC0, 0x77, 0, 0, 0, 0, 8, 0 };
-    CHECK(vu_control(k, 7, weird, NULL, 0, &st, buf, sizeof(buf)) == 0 && st == -32);
-
-    /* Steam's command and reply over feature reports: 0x83 returns the real attributes. */
-    uint8_t cmd83[64] = { 0x83 };
-    const uint8_t set_rep[8] = { 0x21, 9, 0, 3, 2, 0, 64, 0 };
-    CHECK(vu_control(k, 8, set_rep, cmd83, 64, &st, buf, sizeof(buf)) == 64 && st == 0);
-    const uint8_t get_rep[8] = { 0xA1, 1, 0, 3, 2, 0, 64, 0 };
-    CHECK(vu_control(k, 9, get_rep, NULL, 0, &st, buf, sizeof(buf)) == 64 && memcmp(buf, attrs, 64) == 0);
-    /* Settings and lizard-mode commands are accepted and echoed. */
-    uint8_t cmd81[64] = { 0x81 };
-    CHECK(vu_control(k, 10, set_rep, cmd81, 64, &st, buf, sizeof(buf)) == 64 && st == 0);
-    CHECK(vu_control(k, 11, get_rep, NULL, 0, &st, buf, sizeof(buf)) == 64 && buf[0] == 0x81);
-
-    /* A state report with every byte distinct crosses unchanged, in both orders. */
-    uint8_t rep[64];
-    for (int i = 0; i < 64; i++) rep[i] = (uint8_t)(0xA0 ^ (i * 7));
-    rep[0] = 0x01; rep[1] = 0x00; rep[2] = 0x09;
-    CHECK(vu_submit(k, 20, 1, 3, 64, NULL, NULL, 0)); /* the kernel's read is waiting */
-    usleep(50000);
-    tr_vusb_input(d, rep, 64);
-    uint32_t seq = 0;
-    CHECK(vu_reply(k, &seq, &st, buf, sizeof(buf), 1) == 64 && seq == 20 && memcmp(buf, rep, 64) == 0);
-    uint8_t rep2[64];
-    memcpy(rep2, rep, 64);
-    for (int i = 3; i < 64; i++) rep2[i] = (uint8_t)~rep[i];
-    tr_vusb_input(d, rep2, 64);  /* no read waiting: kept ... */
-    tr_vusb_input(d, rep, 64);   /* ... newest wins */
-    CHECK(vu_submit(k, 21, 1, 3, 64, NULL, NULL, 0));
-    CHECK(vu_reply(k, &seq, &st, buf, sizeof(buf), 1) == 64 && seq == 21 && memcmp(buf, rep, 64) == 0);
-    /* A read buffer smaller than the report truncates; a bad report is ignored. */
-    uint8_t bad[64] = { 0x02 };
-    tr_vusb_input(d, bad, 64);
-    CHECK(vu_submit(k, 22, 1, 3, 16, NULL, NULL, 0));
-    usleep(50000);
-    tr_vusb_input(d, rep2, 64);
-    CHECK(vu_reply(k, &seq, &st, buf, sizeof(buf), 1) == 16 && seq == 22 && memcmp(buf, rep2, 16) == 0);
-    /* Unlinking a read that is waiting cancels it. */
-    CHECK(vu_submit(k, 23, 1, 3, 64, NULL, NULL, 0));
-    usleep(50000);
-    uint8_t ul[48] = { 0 };
-    vu_put32(ul, 2); vu_put32(ul + 4, 24); vu_put32(ul + 20, 23);
-    CHECK(send(k, ul, 48, MSG_NOSIGNAL) == 48);
-    CHECK(vu_reply(k, &seq, &st, buf, sizeof(buf), 0) == 0 && seq == 24 && st == -104);
-    tr_vusb_input(d, rep, 64); /* nothing waits: no reply, no crash */
-
-    tr_vusb_stats_t stats;
-    tr_vusb_stats(d, &stats);
-    CHECK(stats.configured == 1 && stats.feature_sets == 2 && stats.feature_gets == 2 && stats.reports_out == 3);
-    CHECK(tr_vusb_port(d) == -1);
-    tr_vusb_destroy(d);
-    close(sv[0]);
-}
-
 static void test_steam_running(void) {
     char dir[] = "/tmp/tr-proc-XXXXXX";
     CHECK(mkdtemp(dir) != NULL);
@@ -825,51 +677,10 @@ static void test_steam_close_games(void) {
     waitpid(other, &st, 0);
 }
 
-static void test_setup_controller(void) {
-    CHECK(tr_setup_user_ok("owen"));
-    CHECK(tr_setup_user_ok("a.b_c-d9"));
-    CHECK(!tr_setup_user_ok(NULL) && !tr_setup_user_ok("") && !tr_setup_user_ok("root"));
-    CHECK(!tr_setup_user_ok("-rf") && !tr_setup_user_ok("a b") && !tr_setup_user_ok("a;b") && !tr_setup_user_ok("a'b"));
-    char r[1024];
-    size_t n = tr_setup_udev_rules("owen", r, sizeof(r));
-    CHECK(n > 0 && strstr(r, "chown owen /sys%p/attach /sys%p/detach") != NULL);
-    CHECK(strstr(r, "KERNEL==\"vhci_hcd.0\"") != NULL && strstr(r, "uhid") != NULL);
-    CHECK(tr_setup_udev_rules("a;b", r, sizeof(r)) == 0);
-    CHECK(tr_setup_udev_rules("owen", r, 20) == 0);
-}
-
-static void test_stream_watch(void) {
-    tr_watch_state_t w;
-    memset(&w, 0, sizeof(w));
-    CHECK(tr_watch_step(&w, 100, 50) == 0); /* first sample only primes */
-    CHECK(tr_watch_step(&w, 160, 110) == 0); /* healthy */
-    CHECK(tr_watch_step(&w, 220, 110) == 0); /* frames in, none out: 1 */
-    CHECK(tr_watch_step(&w, 280, 110) == 0); /* 2 */
-    CHECK(tr_watch_step(&w, 340, 110) == 1); /* 3: act */
-    CHECK(tr_watch_step(&w, 400, 110) == 0); /* counting restarts */
-    CHECK(tr_watch_step(&w, 460, 170) == 0); /* recovered */
-    /* A still screen (few or no frames in) is not a stall. */
-    for (int i = 0; i < 10; i++) CHECK(tr_watch_step(&w, 460 + (uint64_t)i, 170) == 0);
-    /* An interrupted run of stalls does not add up. */
-    memset(&w, 0, sizeof(w));
-    tr_watch_step(&w, 0, 0);
-    CHECK(tr_watch_step(&w, 60, 0) == 0);
-    CHECK(tr_watch_step(&w, 120, 0) == 0);
-    CHECK(tr_watch_step(&w, 180, 30) == 0);
-    CHECK(tr_watch_step(&w, 240, 30) == 0);
-    CHECK(tr_watch_step(&w, 300, 30) == 0);
-    CHECK(tr_watch_step(&w, 360, 30) == 1);
-}
-
 int main(void) {
     test_monitor_layout();
     test_gamepad();
     test_steamdeck();
-    test_vusb();
-    test_setup_controller();
-    test_steam_running();
-    test_steam_close_games();
-    test_stream_watch();
     test_steam();
     test_x11_helpers();
     test_desktop_decide();
@@ -884,6 +695,8 @@ int main(void) {
     test_button_codes();
     test_sw_convert();
     test_autostart_parse();
+    test_steam_running();
+    test_steam_close_games();
     if (g_fail) {
         fprintf(stderr, "[test_ubuntu_units] FAIL (%d of %d checks)\n", g_fail, g_checks);
         return 1;

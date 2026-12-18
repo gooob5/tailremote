@@ -200,10 +200,6 @@ function createTouchHarness({
     return { prevented };
   }
 
-  function firePointer(type, ev) {
-    emit(stageListeners, type, { type, preventDefault() {}, cancelable: true, ...ev });
-  }
-
   function setStageRect(next) {
     currentRect = { ...next, right: next.left + next.width, bottom: next.top + next.height };
     resizeCallback?.();
@@ -218,7 +214,6 @@ function createTouchHarness({
     pointerEvents,
     sent,
     dispatchTouch,
-    firePointer,
     setStageRect,
     setMode(next) { curMode = next; },
   };
@@ -700,41 +695,4 @@ test('createDesktopView preserves physical pixel alignment across DPR, odd gutte
   stage.offsetHeight = stage.clientHeight = 0;
   resizeCb();
   assert.equal(view.frame, null);
-});
-
-test('desktop view fit frame follows a stage that moved without resizing (touches land under the finger)', () => {
-  globalThis.window = { devicePixelRatio: 1, addEventListener() {} };
-  globalThis.ResizeObserver = class { constructor() {} observe() {} };
-  globalThis.matchMedia = () => ({ addEventListener() {} });
-  let rect = { left: 0, top: 0, width: 1280, height: 800 };
-  const stage = {
-    offsetWidth: 1280, offsetHeight: 800, clientWidth: 1280, clientHeight: 800, scrollLeft: 0, scrollTop: 0,
-    classList: makeClassList(), getBoundingClientRect: () => ({ ...rect }), scrollTo() {},
-  };
-  let offset = { x: 0, y: 0 };
-  const video = {
-    videoWidth: 1280, videoHeight: 800, style: {}, addEventListener() {},
-    getBoundingClientRect: () => ({ left: rect.left + offset.x, top: rect.top + offset.y, width: 1280, height: 800 }),
-  };
-  const view = createDesktopView(stage, video, { hidden: true, style: {} }, () => 1);
-  assert.deepEqual([view.frame.left, view.frame.top, view.frame.width, view.frame.height], [0, 0, 1280, 800]);
-  // The page shifts 30px down (a bar appears) with no resize: the measured frame would be stale.
-  rect = { ...rect, top: 30 };
-  assert.equal(view.frame.top, 30);
-  assert.equal(view.viewport.top, 30);
-});
-
-test('a browser with no touch events (Deck under gamescope): a pointer tap in direct mode presses where the finger is', () => {
-  const h = createTouchHarness({ initialMode: 'direct' });
-  const r = h.zoom.frame;
-  const x = r.left + r.width * 0.25, y = r.top + r.height * 0.75;
-  h.firePointer('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y });
-  assert.ok(Math.abs(h.state.pos.x - 0.25) < 0.01 && Math.abs(h.state.pos.y - 0.75) < 0.01);
-  h.firePointer('pointerup', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y });
-  assert.deepEqual(h.pointerEvents.map((e) => e.action), ['move', 'down', 'up']);
-  // Real touch events switch the fallback off, so a touch is not counted twice.
-  h.dispatchTouch('touchstart', [[x, y]]);
-  const n = h.pointerEvents.length;
-  h.firePointer('pointerdown', { pointerType: 'touch', pointerId: 8, clientX: x, clientY: y });
-  assert.equal(h.pointerEvents.length, n);
 });
