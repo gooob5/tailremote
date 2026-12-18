@@ -89,7 +89,7 @@ test('padState maps the standard layout with a small dead zone', () => {
   assert.equal(many.buttons & ~0x1ffff, 0);
 });
 
-import { installSteamDeck, featureBytes, isDeckReport, isDeckPad, hasMotion, LIZARD_OFF, LIZARD_ON, LIZARD_WATCHDOG } from '../web/steamdeck-hid.js';
+import { installSteamDeck, featureBytes, isDeckReport, isDeckPad, hasMotion, LIZARD_OFF, IMU_ENABLE, LIZARD_ON, LIZARD_WATCHDOG } from '../web/steamdeck-hid.js';
 
 function fakeDeck() {
   const listeners = {};
@@ -205,14 +205,14 @@ test('Steam Deck: a silent controller gets lizard mode switched off, and back on
   const before = dev.sent.length;
   await win.timers.at(-1)(); // 1.5 s of silence
   const cmds = dev.sent.slice(before).map(([, d]) => d);
-  assert.deepEqual(cmds.map((d) => d.slice(0, LIZARD_OFF[0].length)[0]), [0x81, 0x87]);
+  assert.deepEqual(cmds.map((d) => d.slice(0, LIZARD_OFF[0].length)[0]), [0x81, 0x87, 0x87]);
   assert.deepEqual(cmds[1].slice(0, LIZARD_OFF[1].length), LIZARD_OFF[1]);
   assert.equal(deck.lizardOff(), true);
   // The host goes away: the passthrough stops and the Deck gets its mouse and keys back.
   host = {};
   await deck.refresh();
   await tick();
-  const after = dev.sent.slice(before + 2).map(([, d]) => d[0]);
+  const after = dev.sent.slice(before + 3).map(([, d]) => d[0]);
   assert.deepEqual(after, LIZARD_ON.map((c) => c[0]));
   assert.equal(dev.opened, false);
 });
@@ -247,7 +247,7 @@ test('Steam Deck: reports with gyro and accel all zero count as lizard mode, and
   const before = dev.sent.length;
   await win.timers.at(-1)();
   assert.equal(deck.lizardOff(), true);
-  assert.deepEqual(dev.sent.slice(before).map(([, d]) => d.slice(0, 17)), LIZARD_OFF.map((c) => [...c, ...Array(17 - c.length).fill(0)]));
+  assert.deepEqual(dev.sent.slice(before).map(([, d]) => d.slice(0, 17)), [...LIZARD_OFF, ...IMU_ENABLE].map((c) => [...c, ...Array(17 - c.length).fill(0)]));
   assert.equal(feed.ms, 1000);
   const b2 = dev.sent.length;
   await feed.fn();

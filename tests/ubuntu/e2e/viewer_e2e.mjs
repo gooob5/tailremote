@@ -386,6 +386,10 @@ if (status?.steamDeck && process.env.TR_HIDRAW_PROBE_CMD) {
   try { probe = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch (e) { probe = { error: String(e) }; }
   check(probe.node && /Steam Deck/.test(probe.name || ''), 'virtual Steam Deck controller appears (28de:1205)',
     `${probe.node} ${probe.name || probe.error || ''}`);
+  if (!probe.node && process.env.TR_HOSTLOG && fs.existsSync(process.env.TR_HOSTLOG)) {
+    console.log('# host log, Deck lines: ' + fs.readFileSync(process.env.TR_HOSTLOG, 'utf8').split('\n').filter((l) => /steamdeck|vusb|vhci/i.test(l)).slice(-8).join(' | '));
+    console.log('# probe: ' + JSON.stringify(probe) + ' ' + (fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8').slice(-700).replace(/\n/g, ' | ') : ''));
+  }
   if (process.env.TR_EXPECT_USB_DECK) {
     check(status.steamDeckBackend === 'usb', 'host offers the virtual USB Deck', status.steamDeckBackend);
     check(probe.iface === 2, 'the controller is USB interface 2, as on a real Deck', String(probe.iface));

@@ -32,6 +32,10 @@ export const LIZARD_OFF = [
   [CMD_CLEAR_MAPPINGS],
   [CMD_WRITE_REGISTERS, 15, 0x18, 0, 0, 0x07, 0x07, 0, 0x08, 0x07, 0, 0x34, 0xff, 0xff, 0x35, 0xff, 0xff],
 ];
+// Gyro and accelerometer on: setting 0x30 (hid-steam's gyro mode, SDL's IMU mode) = 0x18.
+// SDL sends nothing for a Deck, whose sensors are on by default; a Deck still reading
+// zeros after lizard mode is off gets this too. Harmless where it is already set.
+export const IMU_ENABLE = [[CMD_WRITE_REGISTERS, 3, 0x30, 0x18, 0]];
 // SDL's watchdog feed: without it the firmware turns lizard mode back on.
 export const LIZARD_WATCHDOG = [[CMD_CLEAR_MAPPINGS], [CMD_WRITE_REGISTERS, 3, 0x08, 0x07, 0]];
 export const WATCHDOG_MS = 1000;
@@ -137,6 +141,7 @@ export function installSteamDeck({ button, send, getHost, onButtons, alwaysShow 
         silenceTimer = null;
         if (device !== dev || (reports > 0 && motionSeen)) return;
         lizardOff = await sendCommands(dev, LIZARD_OFF);
+        if (lizardOff) await sendCommands(dev, IMU_ENABLE);
         if (lizardOff && device === dev && !watchdog && win.setInterval) {
           watchdog = win.setInterval(() => sendCommands(dev, LIZARD_WATCHDOG), WATCHDOG_MS);
         }

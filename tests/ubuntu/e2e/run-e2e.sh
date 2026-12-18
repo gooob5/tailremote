@@ -141,7 +141,9 @@ if [[ "${TR_GRANT_UINPUT:-}" == 1 ]] && sudo -n true 2>/dev/null; then
   # The real setup command: vhci-hcd (a virtual USB Steam Deck) and /dev/uhid.
   # The virtual USB device needs the kernel's USB HID driver to make a hidraw node (CI kernels
   # may not ship it); without it the uhid fallback is what gets tested.
-  if sudo -n "$BIN" setup-controller --user "$(id -un)" >/dev/null 2>&1 && sudo -n modprobe usbhid 2>/dev/null &&
+  if sudo -n "$BIN" setup-controller --user "$(id -un)" >/dev/null 2>&1 && sudo -n modprobe usbhid 2>/dev/null \
+     && { sudo -n modprobe hid-generic 2>/dev/null; sudo -n modprobe hid-steam 2>/dev/null; true; } \
+     &&
      [[ -d /sys/bus/usb/drivers/usbhid ]]; then
     export TR_EXPECT_USB_DECK=1
   else
