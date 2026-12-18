@@ -71,7 +71,7 @@ Or, if you prefer the traditional way:
 | **macOS** | macOS 13.0+ (Apple Silicon) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (0.52 MB) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-arm64.dmg) |
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.49 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Omarchy** | Arch Linux · Hyprland (x86_64) | [Arch `.pkg.tar.zst`](https://github.com/LewisOrton/tailremote/releases/latest) (262 KB) · `pacman -U tailremote-*.pkg.tar.zst` |
-| **Ubuntu** | 24.04 / 26.04 LTS · GNOME, KDE Plasma, X11 desktops (amd64, arm64) | `curl -fsSL https://github.com/LewisOrton/tailremote/releases/latest/download/install-ubuntu.sh \| bash` · [`.deb` packages](https://github.com/LewisOrton/tailremote/releases/latest) (~0.3 MB) · [guide](docs/ubuntu/UBUNTU.md) |
+| **Ubuntu** | 24.04 / 26.04 LTS · GNOME, KDE Plasma, X11 desktops (amd64, arm64) | `curl -fsSL https://github.com/gooob5/tailremote/releases/latest/download/install-ubuntu.sh \| bash` · [`.deb` packages](https://github.com/gooob5/tailremote/releases/latest) (~0.3 MB) · [guide](docs/ubuntu/UBUNTU.md) |
 
 1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Omarchy (Arch Linux · Hyprland), install the `.pkg.tar.zst` package with `sudo pacman -U tailremote-*.pkg.tar.zst` and enable the user service with `systemctl --user enable --now tailremote-host.service`; on Ubuntu, run the one-line installer above as your normal user (it verifies the checksum, installs the `.deb` with apt and starts the user service; see the [Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
@@ -238,6 +238,8 @@ See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`maco
 ## Philosophy
 
 On Linux, TailRemote runs on Omarchy (Hyprland) and on Ubuntu 24.04 / 26.04 with GNOME, KDE Plasma and X11 desktops ([Ubuntu guide](docs/ubuntu/UBUNTU.md)).
+
+> **This fork (gooob5/tailremote)** carries the Ubuntu port. Ubuntu packages and the installer are published in [this fork's releases](https://github.com/gooob5/tailremote/releases); macOS, Windows and Omarchy downloads come from [upstream](https://github.com/LewisOrton/tailremote). In-app update checks follow upstream's manifest, which has no Ubuntu packages yet: rerun the installer to update.
 
 TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
 

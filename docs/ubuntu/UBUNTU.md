@@ -25,7 +25,7 @@ on each release and desktop, and what was not.
 Run this as your normal user (not root):
 
 ```sh
-curl -fsSL https://github.com/LewisOrton/tailremote/releases/latest/download/install-ubuntu.sh | bash
+curl -fsSL https://github.com/gooob5/tailremote/releases/latest/download/install-ubuntu.sh | bash
 ```
 
 The installer does the following:
@@ -44,7 +44,7 @@ Options: `--version X.Y.Z` installs a specific release; `--no-start` and
 
 **Manual install.** Download
 `tailremote-<version>-ubuntu<release>-<arch>.deb` and `SHA256SUMS.txt` from
-the [latest release](https://github.com/LewisOrton/tailremote/releases/latest),
+the [latest release](https://github.com/gooob5/tailremote/releases/latest),
 then run:
 
 ```sh
@@ -53,9 +53,9 @@ sudo apt install ./tailremote-*-ubuntu*.deb
 systemctl --user enable --now tailremote-host.service
 ```
 
-To build the package yourself, see "Build from source". In-app update
-checks offer the package for your Ubuntu release from the project's
-update manifest.
+To build the package yourself, see "Build from source". Packages from this
+fork are not offered by in-app update checks (they follow upstream's
+manifest): to update, rerun the installer.
 
 The package installs:
 
