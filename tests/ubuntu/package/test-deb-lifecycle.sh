@@ -11,7 +11,8 @@ pass=0; fail=0; skip=0
 ok()   { echo "ok - $*"; pass=$((pass+1)); }
 bad()  { echo "FAIL - $*"; fail=$((fail+1)); }
 skp()  { echo "skip - $*"; skip=$((skip+1)); }
-t()    { local name="$1"; shift; if "$@" >/tmp/tr-deb-t.log 2>&1; then ok "$name"; else bad "$name"; sed 's/^/    /' /tmp/tr-deb-t.log | tail -5; fi; }
+TLOG="$(mktemp)"; trap 'rm -f "$TLOG"' EXIT
+t()    { local name="$1"; shift; if "$@" >"$TLOG" 2>&1; then ok "$name"; else bad "$name"; sed 's/^/    /' "$TLOG" | tail -5; fi; }
 
 user_systemd=0
 if systemctl --user show-environment >/dev/null 2>&1; then user_systemd=1; fi
