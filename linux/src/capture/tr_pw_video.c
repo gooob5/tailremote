@@ -47,6 +47,7 @@ void tr_pw_video_request_settle(tr_pw_video_t *v) { (void)v; }
 bool tr_pw_video_failed(tr_pw_video_t *v) { (void)v; return true; }
 void tr_pw_video_get_size(tr_pw_video_t *v, int *w, int *h) { (void)v; if (w) *w = 0; if (h) *h = 0; }
 uint64_t tr_pw_video_frame_count(tr_pw_video_t *v) { (void)v; return 0; }
+bool tr_pw_video_get_stats(tr_pw_video_t *v, tr_capture_stats_t *o) { (void)v; (void)o; return false; }
 void tr_pw_video_destroy(tr_pw_video_t *v) { (void)v; }
 
 #else
@@ -79,6 +80,8 @@ struct tr_pw_video {
     atomic_int                neg_h;
     atomic_bool               failed;
     atomic_uint_fast64_t      frames;
+    atomic_uint_fast64_t      n_buffers, n_empty, n_corrupt, n_other;
+    atomic_int                pw_state;
 
     /* Mailbox between PipeWire thread (producer) and worker (consumer). */
     pthread_mutex_t mb_mu;
@@ -188,24 +191,25 @@ static void on_process(void *userdata) {
         b = next;
     }
     if (!b) return;
+    atomic_fetch_add(&v->n_buffers, 1);
 
     struct spa_buffer *buf = b->buffer;
-    if (!v->fmt_valid || !v->drm_format || buf->n_datas < 1) goto done;
+    if (!v->fmt_valid || !v->drm_format || buf->n_datas < 1) { atomic_fetch_add(&v->n_other, 1); goto done; }
 
     struct spa_meta_header *h = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof(*h));
-    if (h && (h->flags & SPA_META_HEADER_FLAG_CORRUPTED)) goto done;
+    if (h && (h->flags & SPA_META_HEADER_FLAG_CORRUPTED)) { atomic_fetch_add(&v->n_corrupt, 1); goto done; }
 
     struct spa_data *d = &buf->datas[0];
-    if (!d->data || !d->chunk) goto done;
-    if (d->chunk->size == 0) goto done; /* cursor-only / no new content */
-    if (d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) goto done;
+    if (!d->data || !d->chunk) { atomic_fetch_add(&v->n_other, 1); goto done; }
+    if (d->chunk->size == 0) { atomic_fetch_add(&v->n_empty, 1); goto done; } /* cursor-only / no new content */
+    if (d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) { atomic_fetch_add(&v->n_corrupt, 1); goto done; }
 
     uint32_t w = v->fmt.size.width, hgt = v->fmt.size.height;
     int32_t stride = d->chunk->stride;
     if (stride <= 0) stride = (int32_t)(w * 4);
-    if (w == 0 || hgt == 0 || (uint32_t)stride < w * 4) goto done;
+    if (w == 0 || hgt == 0 || (uint32_t)stride < w * 4) { atomic_fetch_add(&v->n_other, 1); goto done; }
     size_t need = (size_t)stride * hgt;
-    if ((size_t)d->chunk->offset + need > d->maxsize) goto done;
+    if ((size_t)d->chunk->offset + need > d->maxsize) { atomic_fetch_add(&v->n_other, 1); goto done; }
 
     pthread_mutex_lock(&v->mb_mu);
     if (slot_reserve(&v->pending, need)) {
@@ -265,7 +269,9 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
 static void on_state_changed(void *userdata, enum pw_stream_state old,
                              enum pw_stream_state state, const char *error) {
     tr_pw_video_t *v = (tr_pw_video_t *)userdata;
-    (void)old;
+    atomic_store(&v->pw_state, (int)state);
+    fprintf(stderr, "[tailremote] pw_video: stream %s -> %s\n", pw_stream_state_as_string(old),
+            pw_stream_state_as_string(state));
     if (state == PW_STREAM_STATE_ERROR) {
         fprintf(stderr, "[tailremote] pw_video: stream error: %s\n", error ? error : "?");
         atomic_store(&v->failed, true);
@@ -451,6 +457,17 @@ void tr_pw_video_get_size(tr_pw_video_t *v, int *w, int *h) {
 
 uint64_t tr_pw_video_frame_count(tr_pw_video_t *v) {
     return v ? (uint64_t)atomic_load(&v->frames) : 0;
+}
+
+bool tr_pw_video_get_stats(tr_pw_video_t *v, tr_capture_stats_t *out) {
+    if (!v || !out) return false;
+    out->buffers = atomic_load(&v->n_buffers);
+    out->delivered = atomic_load(&v->frames);
+    out->skipped_empty = atomic_load(&v->n_empty);
+    out->skipped_corrupt = atomic_load(&v->n_corrupt);
+    out->skipped_other = atomic_load(&v->n_other);
+    out->state = atomic_load(&v->pw_state);
+    return true;
 }
 
 void tr_pw_video_destroy(tr_pw_video_t *v) {

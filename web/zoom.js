@@ -361,7 +361,18 @@ export function createDesktopView(stage, video, extent, getHostScale) {
     get viewport() { return viewport; },
     get frame() {
       if (!imageWidth || !imageHeight) return null;
-      if (viewMode !== 'actual') return cachedFrame;
+      if (viewMode !== 'actual') {
+        // The painted rectangle, read now: a layout that moved without
+        // resizing the stage (toolbar, fullscreen, a scrolled page) would
+        // leave the measured one offset, and every touch with it.
+        const r = video.getBoundingClientRect?.();
+        if (r && r.width > 0 && r.height > 0) {
+          const s = stage.getBoundingClientRect();
+          viewport = { ...viewport, left: s.left, top: s.top };
+          return { left: r.left, top: r.top, width: r.width, height: r.height };
+        }
+        return cachedFrame;
+      }
       const sl = stage.scrollLeft || 0;
       const st = stage.scrollTop || 0;
       if (sl !== cachedScrollLeft || st !== cachedScrollTop) {

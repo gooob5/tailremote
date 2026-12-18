@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 
+#include <stdatomic.h>
 #include "tr_capture_internal.h"
 #include "capture/tr_capture_alt.h"
 #include "tr_json.h"
@@ -92,6 +93,10 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
     tr_json_free(root);
     return count;
 }
+
+static atomic_bool g_solo_request;
+void tr_capture_headless_solo(bool on) { atomic_store(&g_solo_request, on); }
+bool tr_capture_headless_solo_requested(void) { return atomic_load(&g_solo_request); }
 
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap) {

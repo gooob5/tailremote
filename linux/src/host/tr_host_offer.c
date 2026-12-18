@@ -344,7 +344,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->max_bitrate_bps = max_bps;
     /* Game streaming starts higher: fast motion at a handheld's resolution
      * needs the bits at once instead of after the ramp-up. */
-    uint32_t start_bps = low_latency ? 25000000u : 12000000u;
+    (void)low_latency; /* low latency changes the viewer and the jitter buffer, not the start rate */
+    uint32_t start_bps = 12000000u; /* BWE raises it; a higher start overran the sender on a slow path */
     s->target_bitrate_bps = max_bps > start_bps ? start_bps : max_bps;
     s->show_cursor = show_cursor;
     s->audio_enabled = want_audio;
@@ -468,6 +469,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     /* Steam Big Picture for the first viewer only: a second viewer, or a
      * reload, must not pull a running game back to the menu. */
     if (published && others_active == 0 && (launch_steam || tr_settings_load_steam_on_connect())) {
+        s->game_session = true;
         (void)tr_steam_launch_bigpicture();
     }
 

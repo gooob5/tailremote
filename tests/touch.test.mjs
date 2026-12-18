@@ -696,3 +696,25 @@ test('createDesktopView preserves physical pixel alignment across DPR, odd gutte
   resizeCb();
   assert.equal(view.frame, null);
 });
+
+test('desktop view fit frame follows a stage that moved without resizing (touches land under the finger)', () => {
+  globalThis.window = { devicePixelRatio: 1, addEventListener() {} };
+  globalThis.ResizeObserver = class { constructor() {} observe() {} };
+  globalThis.matchMedia = () => ({ addEventListener() {} });
+  let rect = { left: 0, top: 0, width: 1280, height: 800 };
+  const stage = {
+    offsetWidth: 1280, offsetHeight: 800, clientWidth: 1280, clientHeight: 800, scrollLeft: 0, scrollTop: 0,
+    classList: makeClassList(), getBoundingClientRect: () => ({ ...rect }), scrollTo() {},
+  };
+  let offset = { x: 0, y: 0 };
+  const video = {
+    videoWidth: 1280, videoHeight: 800, style: {}, addEventListener() {},
+    getBoundingClientRect: () => ({ left: rect.left + offset.x, top: rect.top + offset.y, width: 1280, height: 800 }),
+  };
+  const view = createDesktopView(stage, video, { hidden: true, style: {} }, () => 1);
+  assert.deepEqual([view.frame.left, view.frame.top, view.frame.width, view.frame.height], [0, 0, 1280, 800]);
+  // The page shifts 30px down (a bar appears) with no resize: the measured frame would be stale.
+  rect = { ...rect, top: 30 };
+  assert.equal(view.frame.top, 30);
+  assert.equal(view.viewport.top, 30);
+});

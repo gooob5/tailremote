@@ -6,6 +6,7 @@
 //   &res=deck         stream at 1280x800, the Steam Deck's screen
 //   &res=WxH          stream no larger than W x H (for example res=1920x1080)
 //   &res=native       this device's own screen size (the default in game mode)
+//   &hud=1            stream statistics on screen (same numbers as window.__trStats())
 //
 // Game mode and res survive a reload of the page (sessionStorage); steam is
 // asked for once per page load, and the host opens Big Picture only for the
@@ -33,13 +34,13 @@ export function parseLaunchParams(search) {
   const mode = (q.get('mode') || '').toLowerCase();
   const steam = TRUE.has((q.get('steam') || '').toLowerCase()) || (q.get('steam') || '').toLowerCase() === 'bigpicture';
   const game = mode === 'game' || TRUE.has((q.get('game') || '').toLowerCase());
-  return { game, steam, res: parseRes(q.get('res')) };
+  return { game, steam, res: parseRes(q.get('res')), hud: TRUE.has((q.get('hud') || '').toLowerCase()) };
 }
 
 // The URL wins; otherwise what an earlier load of this tab stored.
 export function resolveLaunch(search, storage) {
   const fromUrl = parseLaunchParams(search);
-  if (fromUrl.game || fromUrl.steam || fromUrl.res) {
+  if (fromUrl.game || fromUrl.steam || fromUrl.res || fromUrl.hud) {
     try {
       if (fromUrl.game) storage?.setItem(STORE_KEY, JSON.stringify({ game: true, res: fromUrl.res }));
     } catch {}
@@ -47,7 +48,7 @@ export function resolveLaunch(search, storage) {
   }
   try {
     const saved = JSON.parse(storage?.getItem(STORE_KEY) || 'null');
-    if (saved?.game) return { game: true, steam: false, res: parseRes(saved.res ? `${saved.res.width}x${saved.res.height}` : null) };
+    if (saved?.game) return { game: true, steam: false, hud: false, res: parseRes(saved.res ? `${saved.res.width}x${saved.res.height}` : null) };
   } catch {}
   return fromUrl;
 }
@@ -66,3 +67,18 @@ export const launch =
   typeof location !== 'undefined'
     ? resolveLaunch(location.search, typeof sessionStorage !== 'undefined' ? sessionStorage : null)
     : parseLaunchParams('');
+
+// A Steam Deck viewer: a launcher asked for Steam or the Deck's size, or this
+// screen is the Deck's (1280x800 with a touchscreen).
+export function isDeckViewer(launchParams, screenWidth, screenHeight, touchPoints = 0) {
+  if (launchParams?.steam) return true;
+  if (launchParams?.res?.width === DECK.width && launchParams.res.height === DECK.height) return true;
+  const w = Math.max(screenWidth || 0, screenHeight || 0);
+  const h = Math.min(screenWidth || 0, screenHeight || 0);
+  return w === DECK.width && h === DECK.height && touchPoints > 0;
+}
+
+// The size of the virtual display made for a Deck viewer.
+export function deckDisplaySize(launchParams) {
+  return launchParams?.res ? { ...launchParams.res } : { ...DECK };
+}

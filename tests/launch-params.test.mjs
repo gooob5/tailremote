@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLaunchParams, resolveLaunch, gameMaxSize } from '../web/launch-params.js';
+import { parseLaunchParams, resolveLaunch, gameMaxSize, isDeckViewer, deckDisplaySize } from '../web/launch-params.js';
 import { createJitterBufferController } from '../web/codec.js';
 
 test('launch parameters: game mode, steam and resolution', () => {
-  assert.deepEqual(parseLaunchParams(''), { game: false, steam: false, res: null });
+  assert.deepEqual(parseLaunchParams(''), { game: false, steam: false, res: null, hud: false });
+  assert.equal(parseLaunchParams('?hud=1').hud, true);
+  assert.equal(parseLaunchParams('?hud=0').hud, false);
   assert.deepEqual(parseLaunchParams('?mode=game&steam=1&res=deck'),
-    { game: true, steam: true, res: { width: 1280, height: 800 } });
+    { game: true, steam: true, hud: false, res: { width: 1280, height: 800 } });
   assert.equal(parseLaunchParams('?game=1').game, true);
   assert.equal(parseLaunchParams('?mode=GAME').game, true);
   assert.equal(parseLaunchParams('?steam=bigpicture').steam, true);
@@ -28,7 +30,7 @@ test('launch parameters: game mode and res survive a reload, steam does not', ()
   const first = resolveLaunch('?mode=game&steam=1&res=deck', storage);
   assert.equal(first.steam, true);
   const reload = resolveLaunch('', storage); // the viewer rewrites the URL to /display/..
-  assert.deepEqual(reload, { game: true, steam: false, res: { width: 1280, height: 800 } });
+  assert.deepEqual(reload, { game: true, steam: false, hud: false, res: { width: 1280, height: 800 } });
   const plain = resolveLaunch('', { getItem: () => null, setItem() {} });
   assert.equal(plain.game, false);
   // Broken storage never throws.
@@ -122,4 +124,16 @@ test('exit chord inputs: Deck raw report bits and standard-mapping pads', () => 
   assert.deepEqual(padSelectStart(pad), { select: true, start: true });
   assert.deepEqual(padSelectStart({ ...pad, mapping: '' }), { select: false, start: false });
   assert.deepEqual(padSelectStart(null), { select: false, start: false });
+});
+
+test('Deck viewer detection and its display size', () => {
+  assert.equal(isDeckViewer(parseLaunchParams('?steam=1'), 1920, 1080, 0), true);
+  assert.equal(isDeckViewer(parseLaunchParams('?mode=game&res=deck'), 1920, 1080, 0), true);
+  assert.equal(isDeckViewer(parseLaunchParams('?mode=game&res=1920x1080'), 1920, 1080, 0), false);
+  assert.equal(isDeckViewer(parseLaunchParams(''), 1280, 800, 10), true); // the Deck's own screen
+  assert.equal(isDeckViewer(parseLaunchParams(''), 800, 1280, 10), true); // rotated
+  assert.equal(isDeckViewer(parseLaunchParams(''), 1280, 800, 0), false); // a 1280x800 monitor without touch
+  assert.equal(isDeckViewer(parseLaunchParams(''), 1920, 1080, 10), false);
+  assert.deepEqual(deckDisplaySize(parseLaunchParams('?steam=1')), { width: 1280, height: 800 });
+  assert.deepEqual(deckDisplaySize(parseLaunchParams('?res=1600x900')), { width: 1600, height: 900 });
 });

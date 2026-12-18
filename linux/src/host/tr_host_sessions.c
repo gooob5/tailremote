@@ -153,6 +153,31 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tr_jb_kv_uint(&jb, "maxBitrate", s->max_bitrate_bps);
         tr_jb_kv_int(&jb, "captureFps", s->fps);
         tr_jb_kv_double(&jb, "totalEncodeTime", s->total_encode_sec);
+        tr_jb_kv_uint(&jb, "bytesEncoded", atomic_load(&s->bytes_encoded));
+        tr_jb_kv_uint(&jb, "captureFramesIn", atomic_load(&s->cap_frames));
+        tr_jb_kv_uint(&jb, "captureFramesNotConnected", atomic_load(&s->cap_dropped));
+        tr_jb_kv_uint(&jb, "encoderErrors", atomic_load(&s->enc_errors));
+        tr_jb_kv_uint(&jb, "encoderResets", atomic_load(&s->encoder_resets));
+        tr_jb_kv_uint(&jb, "senderDrops", rstats.slab_drops);
+        {
+            const uint64_t now = tr_host_now_ms();
+            const uint64_t es = atomic_load(&s->encode_since_ms), ss = atomic_load(&s->send_since_ms);
+            const uint64_t lc = atomic_load(&s->last_cap_ms);
+            tr_jb_kv_uint(&jb, "encodeBlockedMs", es && now > es ? now - es : 0);
+            tr_jb_kv_uint(&jb, "sendBlockedMs", ss && now > ss ? now - ss : 0);
+            tr_jb_kv_uint(&jb, "msSinceCaptureFrame", lc && now > lc ? now - lc : 0);
+        }
+        if (pthread_mutex_trylock(&s->media_mu) == 0) {
+            tr_capture_stats_t cs;
+            if (s->cap && tr_capture_get_stats(s->cap, &cs)) {
+                tr_jb_kv_int(&jb, "captureStreamState", cs.state);
+                tr_jb_kv_uint(&jb, "captureBuffers", cs.buffers);
+                tr_jb_kv_uint(&jb, "captureSkippedEmpty", cs.skipped_empty);
+                tr_jb_kv_uint(&jb, "captureSkippedCorrupt", cs.skipped_corrupt);
+                tr_jb_kv_uint(&jb, "captureSkippedOther", cs.skipped_other);
+            }
+            pthread_mutex_unlock(&s->media_mu);
+        }
         tr_jb_kv_str(&jb, "error", s->last_error);
         if (npath[0]) tr_jb_kv_str(&jb, "networkPath", npath);
         tr_jb_obj_end(&jb);
@@ -392,6 +417,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
         bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
         int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
+        bool solo = tr_jv_bool(tr_jv_get(body, "solo"), false);
         tr_json_free(body);
 
         if (w < 320 || w > 7680 || h < 240 || h > 4320) {
@@ -404,7 +430,9 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
         char out_name[64] = {0};
         pthread_mutex_lock(&host->vdisp_mu);
+        tr_capture_headless_solo(solo);
         int ensure_rc = tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name));
+        tr_capture_headless_solo(false);
         if (ensure_rc != 0) {
             pthread_mutex_unlock(&host->vdisp_mu);
             tailhttp_send_error(conn, 500, "Could not create headless virtual display.", NULL, false);
@@ -477,6 +505,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
             bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
             int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
+            bool solo = tr_jv_bool(tr_jv_get(body, "solo"), false);
             tr_json_free(body);
 
             if (w < 320 || w > 7680 || h < 240 || h > 4320) {
@@ -489,7 +518,10 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
             char out_name[64] = {0};
             pthread_mutex_lock(&host->vdisp_mu);
-            if (tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name)) != 0) {
+            tr_capture_headless_solo(solo);
+            int mode_rc = tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name));
+            tr_capture_headless_solo(false);
+            if (mode_rc != 0) {
                 pthread_mutex_unlock(&host->vdisp_mu);
                 tailhttp_send_error(conn, 422, "Could not apply display mode.", NULL, false);
                 return;

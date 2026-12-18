@@ -41,6 +41,9 @@ bool tr_pw_video_failed(tr_pw_video_t *v);
 /* Last negotiated size (0 if not yet negotiated). */
 void tr_pw_video_get_size(tr_pw_video_t *v, int *w, int *h);
 
+/* Stream counters and state (diagnostics). */
+bool tr_pw_video_get_stats(tr_pw_video_t *v, tr_capture_stats_t *out);
+
 /* Number of frames delivered so far (diagnostics / tests). */
 uint64_t tr_pw_video_frame_count(tr_pw_video_t *v);
 

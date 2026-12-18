@@ -16,6 +16,7 @@ typedef struct tr_capture_alt_ops_s {
     void  (*stop)(void *impl);
     void  (*set_show_cursor)(void *impl, bool show);
     void  (*request_settle)(void *impl);
+    bool  (*get_stats)(void *impl, tr_capture_stats_t *out); /* optional */
     void  (*destroy)(void *impl);
 } tr_capture_alt_ops_t;
 

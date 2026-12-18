@@ -94,9 +94,14 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
     /* Steam Deck controller passthrough (uhid; experimental). */
     tr_jb_kv_bool(&jb, "steamDeck", tr_steamdeck_available());
+    tr_jb_kv_str(&jb, "steamDeckBackend", tr_steamdeck_backend());
     /* Steam on the host: a viewer can ask for Big Picture (?steam=1). */
     tr_jb_kv_bool(&jb, "steam", tr_steam_available());
     tr_jb_kv_bool(&jb, "steamOnConnect", tr_settings_load_steam_on_connect());
+    tr_jb_kv_bool(&jb, "steamRunning", tr_steam_running());
+    /* The host can make a virtual display the only output (GNOME), for a
+     * viewer that asks for it (a Steam Deck), whatever the automatic setting. */
+    tr_jb_kv_bool(&jb, "virtualSolo", vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME);
     tr_jb_kv_bool(&jb, "autoVirtualDisplay",
                   vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));

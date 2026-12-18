@@ -45,6 +45,11 @@ typedef struct tr_capture tr_capture_t;
 int tr_capture_list_displays(tr_display_t *out, int max_out);
 
 /* Create or resize a headless Hyprland output (e.g. "TAILREMOTE"). Returns 0 on success. */
+/* The next ensure_headless call(s) make the virtual display the only output
+ * (GNOME), as the automatic virtual display setting does. Set by the HTTP
+ * handler around a viewer's request; ignored by other backends. */
+void tr_capture_headless_solo(bool on);
+bool tr_capture_headless_solo_requested(void);
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap);
 
@@ -60,6 +65,19 @@ void tr_capture_stop(tr_capture_t *cap);
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show);
 void tr_capture_disable_dmabuf(tr_capture_t *cap);
 void tr_capture_request_settle(tr_capture_t *cap);
+
+/* Diagnostics of the capture stream, for backends that read a PipeWire stream
+ * (GNOME, KDE portal). Counts since the stream opened. */
+typedef struct {
+    uint64_t buffers;         /* buffers PipeWire handed over */
+    uint64_t delivered;       /* of those, frames passed on */
+    uint64_t skipped_empty;   /* no new content (cursor-only update) */
+    uint64_t skipped_corrupt; /* flagged corrupted by the compositor */
+    uint64_t skipped_other;   /* bad size, format not negotiated, ... */
+    int      state;           /* PipeWire stream state: -1 error, 0 unconnected, 1 connecting, 2 paused, 3 streaming */
+} tr_capture_stats_t;
+/* False when this backend has no such stream. */
+bool tr_capture_get_stats(tr_capture_t *cap, tr_capture_stats_t *out);
 void tr_capture_destroy(tr_capture_t *cap);
 
 #ifdef __cplusplus
