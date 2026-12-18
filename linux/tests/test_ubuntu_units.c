@@ -21,6 +21,8 @@
 #include "tr_user_dirs.h"
 #include "host/tr_clipwatch.h"
 #include "gnome/tr_mutter_layout.h"
+#include "input/tr_gamepad.h"
+#include <linux/input.h>
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -470,8 +472,61 @@ static void test_monitor_layout(void) {
     CHECK(tr_layout_pick_scale(2.0, NULL, 0) == 1.0);
 }
 
+static void test_gamepad(void) {
+    /* Frame parse: index, buttons masked to the 17 standard ones, axes, triggers. */
+    uint8_t f[16] = { 0x42, 1, 0x01, 0x00, 0x01, 0xff, 0x00, 0x80, 0xff, 0x7f, 0x10, 0x00, 0xf0, 0xff, 200, 7 };
+    unsigned idx = 9;
+    tr_gamepad_state_t st;
+    CHECK(tr_gamepad_parse_frame(f, sizeof(f), &idx, &st));
+    CHECK(idx == 1);
+    CHECK(st.buttons == (0x1u | 0x10000u)); /* A and Guide; bits above 16 dropped */
+    CHECK(st.axes[0] == -32767);            /* -32768 clamped to the symmetric range */
+    CHECK(st.axes[1] == 32767 && st.axes[2] == 16 && st.axes[3] == -16);
+    CHECK(st.lt == 200 && st.rt == 7);
+    CHECK(!tr_gamepad_parse_frame(f, 15, &idx, &st));
+    f[1] = TR_GAMEPAD_MAX;
+    CHECK(!tr_gamepad_parse_frame(f, sizeof(f), &idx, &st));
+    f[1] = 0; f[0] = 0x41;
+    CHECK(!tr_gamepad_parse_frame(f, sizeof(f), &idx, &st));
+
+    /* Diff: xpad codes (X = BTN_NORTH, Y = BTN_WEST), D-pad as hat axes. */
+    tr_gamepad_state_t a, b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    tr_gamepad_event_t ev[32];
+    CHECK(tr_gamepad_diff(&a, &b, ev, 32) == 0);
+    b.buttons = (1u << TR_GP_X) | (1u << TR_GP_Y) | (1u << TR_GP_UP) | (1u << TR_GP_RIGHT);
+    b.axes[1] = -32767;
+    b.rt = 255;
+    int n = tr_gamepad_diff(&a, &b, ev, 32);
+    CHECK(n == 6);
+    bool north = false, west = false, hx = false, hy = false, ly = false, rz = false;
+    for (int i = 0; i < n; i++) {
+        if (ev[i].type == EV_KEY && ev[i].code == BTN_NORTH && ev[i].value == 1) north = true;
+        if (ev[i].type == EV_KEY && ev[i].code == BTN_WEST && ev[i].value == 1) west = true;
+        if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0X && ev[i].value == 1) hx = true;
+        if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0Y && ev[i].value == -1) hy = true;
+        if (ev[i].type == EV_ABS && ev[i].code == ABS_Y && ev[i].value == -32767) ly = true;
+        if (ev[i].type == EV_ABS && ev[i].code == ABS_RZ && ev[i].value == 255) rz = true;
+    }
+    CHECK(north && west && hx && hy && ly && rz);
+    /* Up and down together cancel; releasing emits value 0. */
+    a = b;
+    b.buttons = (1u << TR_GP_UP) | (1u << TR_GP_DOWN);
+    n = tr_gamepad_diff(&a, &b, ev, 32);
+    bool hy0 = false, xrel = false;
+    for (int i = 0; i < n; i++) {
+        if (ev[i].code == ABS_HAT0Y && ev[i].value == 0) hy0 = true;
+        if (ev[i].code == BTN_NORTH && ev[i].value == 0) xrel = true;
+    }
+    CHECK(hy0 && xrel);
+    /* Output bound is respected. */
+    CHECK(tr_gamepad_diff(&a, &b, ev, 2) == 2);
+}
+
 int main(void) {
     test_monitor_layout();
+    test_gamepad();
     test_x11_helpers();
     test_desktop_decide();
     test_portal_helpers();

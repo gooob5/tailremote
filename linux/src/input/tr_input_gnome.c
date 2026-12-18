@@ -256,6 +256,17 @@ void tr_input_gnome_destroy(tr_input_gnome_t *g) {
     free(g);
 }
 
+static void g_move_rel(void *impl, double dx, double dy) {
+    tr_input_gnome_t *g = (tr_input_gnome_t *)impl;
+    if (!g) return;
+    pthread_mutex_lock(&g->mu);
+    tr_mutter_session_t *s = session_for(g);
+    pthread_mutex_unlock(&g->mu);
+    if (!s) return;
+    tr_mutter_pointer_rel(s, dx, dy);
+    tr_mutter_session_unref(s);
+}
+
 static void *g_create(const char *d) { return tr_input_gnome_create(d); }
 static void g_set_output(void *g, const char *d) { tr_input_gnome_set_output(g, d); }
 static void g_move(void *g, double x, double y) { tr_input_gnome_mouse_move(g, x, y); }
@@ -268,6 +279,7 @@ static void g_destroy(void *g) { tr_input_gnome_destroy(g); }
 
 static const tr_input_alt_ops_t k_gnome_input = {
     "gnome", g_create, g_set_output, g_move, g_button, g_wheel, g_key, g_text, g_release, g_destroy,
+    g_move_rel,
 };
 
 const tr_input_alt_ops_t *tr_input_gnome_ops(void) { return &k_gnome_input; }

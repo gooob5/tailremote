@@ -208,8 +208,14 @@ static void p_destroy(void *impl) {
     free(p);
 }
 
+static void p_move_rel(void *impl, double dx, double dy) {
+    (void)impl;
+    tr_portal_pointer_motion(dx, dy);
+}
+
 static const tr_input_alt_ops_t k_portal_input = {
     "portal", p_create, p_set_output, p_move, p_button, p_wheel, p_key, p_text, p_release, p_destroy,
+    p_move_rel,
 };
 
 const tr_input_alt_ops_t *tr_input_portal_ops(void) { return &k_portal_input; }

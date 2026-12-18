@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
+import { installGameInput } from './game-input.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -92,7 +93,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer, displaySwitcher;
+  let host, display, prefs, input, panels, transfer, displaySwitcher, game;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -331,6 +332,7 @@ function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
+      game?.refresh();
       if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
         clearCompletedUpdateVersion();
       }
@@ -495,6 +497,7 @@ function startViewer() {
         const status = await api('/api/status');
         if (current !== session || !isSelectionCurrent(gen)) return;
         host = status;
+        game?.refresh();
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
@@ -637,6 +640,16 @@ function startViewer() {
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
+  game = installGameInput({
+    stage,
+    button: $('gameButton'),
+    send: (data) => current?.sendInput(data) ?? false,
+    getHost,
+    setHostCursor: (on) => {
+      if (!current?.id) return;
+      api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', { showCursor: on }).catch(() => {});
+    },
+  });
   panels = installPanels({
     panel,
     toolbar,
@@ -648,6 +661,7 @@ function startViewer() {
     setHost: (next) => {
       host = next;
       displaySwitcher?.refresh();
+      game?.refresh();
     },
     getDisplay,
     setDisplay,

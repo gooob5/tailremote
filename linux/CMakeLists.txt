@@ -177,6 +177,7 @@ set(TR_LINUX_SOURCES
   src/gnome/tr_mutter_layout.c
   src/gnome/tr_clipboard_gnome.c
   src/input/tr_input_gnome.c
+  src/input/tr_gamepad.c
   src/portal/tr_portal.c
   src/capture/tr_capture_portal.c
   src/input/tr_input_portal.c
@@ -424,6 +425,7 @@ if(BUILD_TESTING)
   add_executable(test_ubuntu_units
     tests/test_ubuntu_units.c
     src/gnome/tr_mutter_layout.c
+    src/input/tr_gamepad.c
     src/tr_user_dirs.c
     src/host/tr_clipwatch_util.c
     src/gnome/tr_gnome_util.c

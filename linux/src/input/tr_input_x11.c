@@ -45,6 +45,7 @@ typedef struct {
     uint64_t synth[4];
     uint32_t held_buttons;
     double wheel_x, wheel_y;
+    double rel_frac_x, rel_frac_y;
 } xin_t;
 
 static bool bit_get(const uint64_t b[4], uint32_t k) { return k < 256 && (b[k >> 6] >> (k & 63)) & 1u; }
@@ -285,9 +286,25 @@ static void xin_destroy(void *impl) {
     free(x);
 }
 
+static void xin_move_rel(void *impl, double dx, double dy) {
+    xin_t *x = (xin_t *)impl;
+    /* XTest moves in whole pixels: carry the fraction to the next event. */
+    pthread_mutex_lock(&x->mu);
+    x->rel_frac_x += dx;
+    x->rel_frac_y += dy;
+    int ix = (int)x->rel_frac_x, iy = (int)x->rel_frac_y;
+    x->rel_frac_x -= ix;
+    x->rel_frac_y -= iy;
+    if ((ix || iy) && ensure_dpy(x)) {
+        XTestFakeRelativeMotionEvent(x->dpy, ix, iy, CurrentTime);
+        XFlush(x->dpy);
+    }
+    pthread_mutex_unlock(&x->mu);
+}
+
 static const tr_input_alt_ops_t k_x11_input = {
     "x11", xin_create, xin_set_output, xin_move, xin_button, xin_wheel, xin_key, xin_text,
-    xin_release_all, xin_destroy,
+    xin_release_all, xin_destroy, xin_move_rel,
 };
 
 const tr_input_alt_ops_t *tr_input_x11_ops(void) { return &k_x11_input; }

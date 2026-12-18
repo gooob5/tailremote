@@ -20,6 +20,8 @@ typedef struct tr_input_alt_ops_s {
     void  (*text)(void *impl, const char *utf8);
     void  (*release_all)(void *impl);
     void  (*destroy)(void *impl);
+    /* Relative pointer motion in pixels (games with pointer lock); NULL if unsupported. */
+    void  (*mouse_move_rel)(void *impl, double dx, double dy);
 } tr_input_alt_ops_t;
 
 /* NULL when not compiled in. */

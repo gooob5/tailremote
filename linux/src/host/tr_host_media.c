@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "input/tr_gamepad.h"
 #include "transfer_pacer.h"
 
 #include <stdio.h>
@@ -228,6 +229,9 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
         }
+    } else if (strcmp(type, "gamepad-off") == 0) {
+        int64_t idx = tr_jv_i64(tr_jv_get(root, "index"), -1);
+        if (idx >= 0 && idx < TR_GAMEPAD_MAX) tr_gamepads_remove(s->gamepads, (unsigned)idx);
     } else if (strcmp(type, "text") == 0 && in) {
         /* Soft keyboard / IME commit text (web/input-touch.js). */
         const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
@@ -290,6 +294,30 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
             memcpy(code, data + 4, code_len);
             code[code_len] = '\0';
             tr_input_key(in, code, op == 0x05, mods);
+        }
+        return;
+    }
+
+    /* Game input (sent only when /api/status advertises relativePointer /
+     * gamepads). 0x40 BIN_MOUSE_REL: [1]=mods [2..3]=i16 dx [4..5]=i16 dy.
+     * 0x41 BIN_BUTTON: [1]=button [2]=down (no pointer move: pointer lock).
+     * 0x42 BIN_GAMEPAD: see tr_gamepad_parse_frame. */
+    if (op == 0x40 && len == 6 && in) {
+        int16_t dx = (int16_t)read_le16(data + 2);
+        int16_t dy = (int16_t)read_le16(data + 4);
+        tr_input_mouse_move_rel(in, (double)dx, (double)dy);
+        return;
+    }
+    if (op == 0x41 && len == 3 && in) {
+        tr_input_mouse_button(in, data[1], data[2] != 0);
+        return;
+    }
+    if (op == 0x42) {
+        unsigned idx;
+        tr_gamepad_state_t st;
+        if (tr_gamepad_parse_frame(data, len, &idx, &st)) {
+            if (!s->gamepads && tr_gamepad_available()) s->gamepads = tr_gamepads_create();
+            tr_gamepads_update(s->gamepads, idx, &st);
         }
         return;
     }
@@ -366,6 +394,9 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tr_input_destroy(s->input);
         s->input = NULL;
     }
+    /* After the RTC is gone no gamepad frame can arrive; releases held buttons. */
+    tr_gamepads_destroy(s->gamepads);
+    s->gamepads = NULL;
     pthread_mutex_lock(&s->media_mu);
     if (atomic_exchange(&s->pacer_active, false)) {
         tailhttp_pacer_session_ended();
