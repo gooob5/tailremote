@@ -608,7 +608,9 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
     }
   };
   const sessionCount = async () => (await (await hostGet('/api/status')).json()).sessions.length;
-  const steamLines = () => (fs.existsSync(process.env.TR_STEAM_LOG) ? fs.readFileSync(process.env.TR_STEAM_LOG, 'utf8').split('\n').filter(Boolean) : []);
+  const allSteamLines = () => (fs.existsSync(process.env.TR_STEAM_LOG) ? fs.readFileSync(process.env.TR_STEAM_LOG, 'utf8').split('\n').filter(Boolean) : []);
+  const steamLines = () => allSteamLines().filter((l) => l.includes('open/'));
+  const closeLines = () => allSteamLines().filter((l) => l.includes('close/'));
   const openViewer = async (query, viewport = { width: 1280, height: 800 }, { fakePad = false } = {}) => {
     const c = await browser.newContext({ viewport, deviceScaleFactor: 1 });
     await c.addInitScript((withPad) => {
@@ -730,6 +732,28 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
   check(await waitFor(() => padv.pg.url() === RET, 4000), 'Select + Start held on the controller exits to the return URL', padv.pg.url());
   check(await waitFor(async () => (await sessionCount()) === 0, 4000, 200), 'controller exit ended the host session');
   await closeAll(padv);
+
+  // ---- 8c. A Steam Deck viewer (1280x800, Big Picture): own 1280x800 virtual display, real monitors off; closed on leave ----
+  const statusNow = async () => (await hostGet('/api/status')).json();
+  if (process.env.TR_ORACLE_LOG && (await statusNow()).virtualSolo) {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, screen: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+    const closes = closeLines().length;
+    const pg = await c.newPage();
+    await pg.goto(`${URL0}/t/${TOKEN}?mode=game&steam=1&res=deck`);
+    check(await waitFor(async () => (await statusNow()).displays.some((d) => d.isVirtual && d.width === 1280 && d.height === 800), 30000, 500),
+      'Deck viewer gets a 1280x800 virtual display');
+    await sleep(4000);
+    check(closeLines().length === closes, 'Big Picture is not closed while the Deck is connected (not even when it switches to its own display)', allSteamLines().join(','));
+    const st = await statusNow();
+    check(st.displays.filter((d) => !d.isVirtual).length === 0 || st.displays.length === 1, 'the real monitors are off while it streams',
+      JSON.stringify(st.displays.map((d) => [d.name, d.isVirtual])));
+    await pg.close(); await c.close();
+    check(await waitFor(() => closeLines().length > closes, 8000), 'when the Deck leaves, the host closes Big Picture', closes + ' before; ' + allSteamLines().join(','));
+    check(await waitFor(async () => !(await statusNow()).displays.some((d) => d.isVirtual), 6000, 300),
+      'when the Deck leaves, the virtual display goes away within seconds (monitors back)');
+  } else {
+    console.log('# Deck display checks skipped (no oracle or no solo-capable host)');
+  }
 }
 
 await browser.close();

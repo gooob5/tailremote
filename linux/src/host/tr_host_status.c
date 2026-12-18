@@ -92,11 +92,16 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
      * Xbox 360 pads (needs a writable /dev/uinput, e.g. from steam-devices). */
     tr_jb_kv_bool(&jb, "relativePointer", tr_input_supports_relative());
     tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
-    /* Steam Deck controller passthrough (uhid; experimental). */
-    tr_jb_kv_bool(&jb, "steamDeck", tr_steamdeck_available());
+    /* Steam Deck controller passthrough: switched off. A Deck's own controls reach the
+     * viewer as an ordinary gamepad, keyboard and mouse. The code is still built but the
+     * host no longer offers it, so no viewer starts it. */
+    tr_jb_kv_bool(&jb, "steamDeck", false);
     /* Steam on the host: a viewer can ask for Big Picture (?steam=1). */
     tr_jb_kv_bool(&jb, "steam", tr_steam_available());
     tr_jb_kv_bool(&jb, "steamOnConnect", tr_settings_load_steam_on_connect());
+    /* The host can make a virtual display the only output (GNOME), for a
+     * viewer that asks for it (a Steam Deck), whatever the automatic setting. */
+    tr_jb_kv_bool(&jb, "virtualSolo", vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME);
     tr_jb_kv_bool(&jb, "autoVirtualDisplay",
                   vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));

@@ -323,7 +323,26 @@ unverified on a Deck. The encoders were already tuned for low latency
 (NVENC ultra-low-latency, VAAPI low-delay, one reference frame); no
 end-to-end latency was measured.
 
-**Steam Deck controller passthrough (experimental).** The browser's gamepad
+**A Steam Deck viewer** (`steam=1`, `res=deck`, or a screen of exactly
+1280x800) gets its own screen whether it opens the plain desktop or Steam Big
+Picture: the host makes a virtual display of 1280x800, turns its real
+monitors off (GNOME on Wayland; the layout is saved and restored exactly) and
+streams that display, with Big Picture on it for `steam=1`. The Deck's
+controls are not touched: it sends its inputs as an ordinary keyboard, mouse
+and gamepad, as it did before. When the last viewer leaves (Exit, the
+Select+Start chord, or a connection that drops for about two seconds) after
+Big Picture was opened, the host asks every game process Steam started to end,
+closes Big Picture and brings the monitors back at once. A plain desktop
+session gives the monitors back after about ten seconds. This is not done
+while the host itself stops, so an update never kills a game. Checked in a
+VM with a stand-in `steam`; not run on a real Deck.
+
+**Steam Deck controller passthrough: switched off since 2.3.0.** It did not
+work well enough (Steam did not open the virtual controller; see the release
+notes of 2.2.7 to 2.2.9, which have the USB version) and the host no longer
+offers it. The text below describes the older, unused code.
+
+**Steam Deck controller passthrough (old, not offered).** The browser's gamepad
 interface only sees an Xbox-style pad: no back buttons, no trackpads, no
 gyro. With passthrough, Chrome on the Deck reads the controller's raw
 reports (WebHID) and the host replays them on a virtual Steam Deck

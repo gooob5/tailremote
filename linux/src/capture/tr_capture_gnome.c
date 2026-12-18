@@ -253,7 +253,7 @@ static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_n
     /* Automatic virtual display (opt-in): the virtual display becomes the
      * only output. Save the real layout before Mutter rearranges it for the
      * new monitor; resizes keep the layout saved first. */
-    bool solo = tr_settings_load_auto_virtual_display();
+    bool solo = tr_settings_load_auto_virtual_display() || tr_capture_headless_solo_requested();
     if (solo && tr_mutter_display_save() != 0) {
         fprintf(stderr, "[tailremote] gnome: could not save the monitor layout; real monitors stay on\n");
         solo = false;

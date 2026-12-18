@@ -62,6 +62,12 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap);
 void tr_capture_request_settle(tr_capture_t *cap);
 void tr_capture_destroy(tr_capture_t *cap);
 
+/* The next ensure_headless call(s) make the virtual display the only output
+ * (GNOME), as the automatic virtual display setting does. Set by the HTTP
+ * handler around a viewer's request; ignored by other backends. */
+void tr_capture_headless_solo(bool on);
+bool tr_capture_headless_solo_requested(void);
+
 #ifdef __cplusplus
 }
 #endif
