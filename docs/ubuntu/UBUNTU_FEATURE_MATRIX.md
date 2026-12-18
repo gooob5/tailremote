@@ -59,6 +59,8 @@ E2E counts differ between rows because the checks are conditional:
 | Automatic virtual display: real monitors off, exact layout restore, recovery after a crash | E2E (two monitors, one rotated) | No | No | No |
 | Game input: raw relative mouse, position-free buttons | E2E (host side, WebRTC frames) | E2E in CI (same Mutter path) | Not run (portal NotifyPointerMotion; manual job) | E2E (KWin X11, XTest) |
 | Gamepads as Xbox 360 pads (uinput) | E2E (evdev device, A button, left stick, removal) | E2E in CI | Same code, not run | E2E (device appears and is removed) |
+| Steam Deck controller passthrough (uhid 28de:1205) | E2E host side: hidraw client sees the device, attribute/serial/settings replies, raw reports byte for byte, removal | Same code | Same code | E2E (24.04, same checks) |
+| Steam Deck passthrough, viewer (WebHID) and Steam recognising the device | Unit tests with a fake device only; not run on a Deck or with Steam (no hardware here) | | | |
 | Viewer game mode (Game button, pointer lock, keyboard lock) | Button offered (E2E); lock path unit-tested only: headless Chromium does not grant pointer lock | Same | Same | Same |
 | Reconnect after browser reload | E2E | E2E | E2E | E2E |
 | Recover after host restart | E2E | E2E | E2E | E2E |

@@ -8,6 +8,7 @@ const BIN_KEY_UP = 0x06;
 const BIN_MOUSE_REL = 0x40;
 const BIN_BUTTON = 0x41;
 const BIN_GAMEPAD = 0x42;
+const BIN_STEAMDECK = 0x43;
 const REL_MIN_INTERVAL_MS = 1.95;
 const clampI16 = (n) => Math.max(-32767, Math.min(32767, n));
 const textEncoder = new TextEncoder();
@@ -64,6 +65,7 @@ export function inputSender(channel, mouseChannel) {
   const relView = new DataView(relBuf);
   const btnBuf = new Uint8Array(3);
   const padBuf = new ArrayBuffer(16);
+  const deckBuf = new Uint8Array(65);
   const padView = new DataView(padBuf);
   let relX = 0;
   let relY = 0;
@@ -455,6 +457,15 @@ export function inputSender(channel, mouseChannel) {
   const sender = (event) => {
     if (channel.readyState === 'open') activeSender = sender;
     if (event.type === 'gamepad') return sendGamepad(event);
+    if (event.type === 'steamdeck') {
+      // Raw controller state: newest wins, so the unordered channel is fine.
+      const target = mouseChannel?.readyState === 'open' ? mouseChannel : channel;
+      if (target.readyState !== 'open' || event.data?.length !== 64) return false;
+      deckBuf[0] = BIN_STEAMDECK;
+      deckBuf.set(event.data, 1);
+      target.send(deckBuf);
+      return true;
+    }
     if (event.type === 'pointer' && event.action === 'rel') {
       if (channel.readyState !== 'open') return false;
       const dx = Number(event.dx);

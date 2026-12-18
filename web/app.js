@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js';
+import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -93,7 +94,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer, displaySwitcher, game;
+  let host, display, prefs, input, panels, transfer, displaySwitcher, game, deck;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -333,6 +334,7 @@ function startViewer() {
       if (!isSelectionCurrent(generation)) return;
       host = status;
       game?.refresh();
+      deck?.refresh();
       if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
         clearCompletedUpdateVersion();
       }
@@ -498,6 +500,7 @@ function startViewer() {
         if (current !== session || !isSelectionCurrent(gen)) return;
         host = status;
         game?.refresh();
+        deck?.refresh();
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
@@ -640,8 +643,14 @@ function startViewer() {
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
+  deck = installSteamDeck({
+    button: $('deckButton'),
+    send: (data) => current?.sendInput(data) ?? false,
+    getHost,
+  });
   game = installGameInput({
     stage,
+    skipPad: (pad) => deck?.isActive() && isDeckPad(pad),
     button: $('gameButton'),
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
@@ -662,6 +671,7 @@ function startViewer() {
       host = next;
       displaySwitcher?.refresh();
       game?.refresh();
+      deck?.refresh();
     },
     getDisplay,
     setDisplay,

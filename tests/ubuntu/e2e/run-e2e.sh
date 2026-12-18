@@ -126,6 +126,10 @@ if [[ "${TR_GRANT_UINPUT:-}" == 1 ]] && sudo -n true 2>/dev/null; then
   sudo -n setfacl -m "u:$(id -un):rw" /dev/uinput 2>/dev/null ||
     echo "# could not grant /dev/uinput (setfacl from package acl): gamepad checks skipped"
   export TR_EVDEV_READ_CMD="sudo -n python3 $HERE/evdev_read.py"
+  # Steam Deck passthrough: /dev/uhid, and a hidraw client playing Steam.
+  sudo -n modprobe uhid 2>/dev/null || true
+  sudo -n setfacl -m "u:$(id -un):rw" /dev/uhid 2>/dev/null || true
+  export TR_HIDRAW_PROBE_CMD="sudo -n python3 $HERE/hidraw_deck_probe.py"
 fi
 
 start_host

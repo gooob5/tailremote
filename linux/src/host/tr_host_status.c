@@ -4,6 +4,7 @@
 #include "tr_settings.h"
 #include "tr_input.h"
 #include "input/tr_gamepad.h"
+#include "input/tr_steamdeck.h"
 #include "wol/tr_wol.h"
 
 #include <fcntl.h>
@@ -90,6 +91,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
      * Xbox 360 pads (needs a writable /dev/uinput, e.g. from steam-devices). */
     tr_jb_kv_bool(&jb, "relativePointer", tr_input_supports_relative());
     tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
+    /* Steam Deck controller passthrough (uhid; experimental). */
+    tr_jb_kv_bool(&jb, "steamDeck", tr_steamdeck_available());
     tr_jb_kv_bool(&jb, "autoVirtualDisplay",
                   vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));

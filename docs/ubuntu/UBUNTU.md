@@ -270,6 +270,38 @@ In Game Mode, set the controller layout for Chrome to a gamepad layout;
 the trackpads then still work as a mouse (use the Game button for camera
 control).
 
+**Steam Deck controller passthrough (experimental).** The browser's gamepad
+interface only sees an Xbox-style pad: no back buttons, no trackpads, no
+gyro. With passthrough, Chrome on the Deck reads the controller's raw
+reports (WebHID) and the host replays them on a virtual Steam Deck
+controller (Valve 28de:1205), so Steam on the host sees a real Deck
+controller and applies its own Steam Input layouts: the four back buttons,
+both trackpads, gyro and pressure included. Only read-only queries go to
+the real controller; the Deck's own Steam keeps control of it.
+
+- On the host, the user needs write access to `/dev/uhid`, which is
+  root-only on Ubuntu. This one-time rule gives it to the logged-in user
+  (it lets that user's programs create HID devices, as Steam's rules
+  already do for `/dev/uinput`):
+
+  ```bash
+  echo 'KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"' | sudo tee /etc/udev/rules.d/60-tailremote-uhid.rules >/dev/null && sudo udevadm control --reload && sudo udevadm trigger --name-match=uhid && sudo modprobe uhid
+  ```
+
+  Then log out and back in. `/api/status` reports `steamDeck: true` when
+  it is available.
+- On the Deck, Chrome needs the controller's hidraw device:
+
+  ```bash
+  flatpak override --user --device=all --filesystem=/run/udev:ro com.google.Chrome
+  ```
+
+- In the viewer, press **Deck** (it appears once the Deck's controls have
+  been used) and pick the Steam Deck controller in Chrome's list. Chrome
+  remembers it; later connections reopen it without asking. While it is
+  on, the Xbox-style copy of the Deck's controls is not sent, so games do
+  not see two controllers. Press **Deck** again to stop.
+
 ## Wayland vs X11 at a glance
 
 | | GNOME Wayland | GNOME Xorg | Plasma Wayland | Plasma X11 / other Xorg |

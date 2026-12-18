@@ -356,6 +356,49 @@ if (status?.gamepads) {
   console.log('# gamepads not offered (no writable /dev/uinput)');
 }
 
+// ---- 2a-deck. Steam Deck passthrough: raw controller reports -> virtual Deck (uhid) ----
+if (status?.steamDeck && process.env.TR_HIDRAW_PROBE_CMD) {
+  const dcSend = (payload, label = 'input') => page.evaluate(({ payload, label }) => {
+    const dc = window.__trDcs.find((d) => d.label === label && d.readyState === 'open') ||
+      window.__trDcs.find((d) => d.label === 'input' && d.readyState === 'open');
+    if (!dc) return false;
+    dc.send(typeof payload === 'string' ? payload : new Uint8Array(payload));
+    return true;
+  }, { payload, label });
+  const hex = (a) => a.map((b) => b.toString(16).padStart(2, '0')).join('');
+  const attrs = [0x83, 0x05, 0x01, 0x05, 0x12, 0x00, 0x00, ...Array(57).fill(0)];
+  const serial = [0xae, 0x15, 0x01, ...Array.from('FVAA12345678', (c) => c.charCodeAt(0)), ...Array(49).fill(0)];
+  await dcSend(JSON.stringify({ type: 'steamdeck-hello', attrs: hex(attrs), serial: hex(serial) }));
+  await sleep(500);
+  const outFile = `${os.tmpdir()}/tr-deck-probe.json`;
+  execSync(`${process.env.TR_HIDRAW_PROBE_CMD} 2.5 >${outFile} 2>&1 &`);
+  await sleep(1000);
+  // A Deck state report: header 01 00 09 40, packet number 7, a back-button bit, right pad X.
+  const report = [0x01, 0x00, 0x09, 0x40, 7, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x02, 0, 0, ...Array(48).fill(0)];
+  report[24] = 0x34;
+  report[25] = 0x12;
+  for (let i = 0; i < 3; i++) {
+    await dcSend([0x43, ...report], 'mouse');
+    await sleep(100);
+  }
+  await sleep(2000);
+  let probe = {};
+  try { probe = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch (e) { probe = { error: String(e) }; }
+  check(probe.node && /Steam Deck/.test(probe.name || ''), 'virtual Steam Deck controller appears (28de:1205)',
+    `${probe.node} ${probe.name || probe.error || ''}`);
+  check(probe.attrs === hex(attrs), "attribute query answered with the real controller's reply", probe.attrs?.slice(0, 20));
+  check(probe.serial === hex(serial), 'serial query answered', probe.serial?.slice(0, 30));
+  check(probe.settings?.startsWith('8703090000'), 'settings command acknowledged', probe.settings?.slice(0, 12));
+  check((probe.reports || []).some((r) => r === hex(report)), 'raw Deck reports arrive unchanged',
+    `${(probe.reports || []).length} reports`);
+  await dcSend(JSON.stringify({ type: 'steamdeck-off' }));
+  await sleep(500);
+  const gone = !execSync('cat /sys/class/hidraw/*/device/uevent 2>/dev/null || true').toString().includes('000028DE:00001205');
+  check(gone, 'virtual Steam Deck controller removed on steamdeck-off');
+} else {
+  console.log('# Steam Deck passthrough not offered (no writable /dev/uhid) or no hidraw probe');
+}
+
 // ---- 2b. audio: a tone played on the host reaches the viewer ----
 if (process.env.TR_HOST_PLAY_CMD) {
   const wav = path.join(os.tmpdir(), `tr-e2e-tone-${process.pid}.wav`);

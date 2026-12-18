@@ -78,6 +78,7 @@ typedef struct tr_session {
     int64_t first_audio_pts_us;
     uint32_t last_pointer_seq;
     struct tr_gamepads *gamepads; /* viewer gamepads (uinput), created on first use */
+    struct tr_steamdeck *steamdeck; /* Steam Deck passthrough (uhid), from steamdeck-hello */
 } tr_session_t;
 
 struct tr_host {
