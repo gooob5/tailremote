@@ -200,6 +200,10 @@ function createTouchHarness({
     return { prevented };
   }
 
+  function firePointer(type, ev) {
+    emit(stageListeners, type, { type, preventDefault() {}, cancelable: true, ...ev });
+  }
+
   function setStageRect(next) {
     currentRect = { ...next, right: next.left + next.width, bottom: next.top + next.height };
     resizeCallback?.();
@@ -214,6 +218,7 @@ function createTouchHarness({
     pointerEvents,
     sent,
     dispatchTouch,
+    firePointer,
     setStageRect,
     setMode(next) { curMode = next; },
   };
@@ -717,4 +722,19 @@ test('desktop view fit frame follows a stage that moved without resizing (touche
   rect = { ...rect, top: 30 };
   assert.equal(view.frame.top, 30);
   assert.equal(view.viewport.top, 30);
+});
+
+test('a browser with no touch events (Deck under gamescope): a pointer tap in direct mode presses where the finger is', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  const r = h.zoom.frame;
+  const x = r.left + r.width * 0.25, y = r.top + r.height * 0.75;
+  h.firePointer('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y });
+  assert.ok(Math.abs(h.state.pos.x - 0.25) < 0.01 && Math.abs(h.state.pos.y - 0.75) < 0.01);
+  h.firePointer('pointerup', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y });
+  assert.deepEqual(h.pointerEvents.map((e) => e.action), ['move', 'down', 'up']);
+  // Real touch events switch the fallback off, so a touch is not counted twice.
+  h.dispatchTouch('touchstart', [[x, y]]);
+  const n = h.pointerEvents.length;
+  h.firePointer('pointerdown', { pointerType: 'touch', pointerId: 8, clientX: x, clientY: y });
+  assert.equal(h.pointerEvents.length, n);
 });

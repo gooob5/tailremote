@@ -89,14 +89,17 @@ function startViewer() {
   document.body.classList.add('view-mode');
   $('viewer').hidden = false;
   const video = $('screen');
-  const touchViewer =
-    matchMedia('(pointer: coarse)').matches ||
-    (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
-  const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
   // A Steam Deck: its screen is a fixed 1280x800, so the host makes a virtual
   // display of exactly that, turns its own monitors off meanwhile, and the
-  // touchscreen taps where it touches (not as a trackpad).
-  const deckViewer = !phoneViewer && isDeckViewer(launch, screen.width, screen.height, navigator.maxTouchPoints || 0);
+  // touchscreen taps where it touches (not as a trackpad). Chrome on the Deck
+  // can report no touch points and no coarse pointer (gamescope turns taps
+  // into mouse input), so a Deck viewer is a touch viewer whatever it reports.
+  const deckViewer = isDeckViewer(launch, screen.width, screen.height, navigator.maxTouchPoints || 0);
+  const touchViewer =
+    deckViewer ||
+    matchMedia('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
+  const phoneViewer = touchViewer && !deckViewer && Math.min(screen.width, screen.height) < 600;
   const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true;
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
