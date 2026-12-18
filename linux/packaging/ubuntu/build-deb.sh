@@ -2,6 +2,10 @@
 # Build the Ubuntu .deb from this checkout without modifying it.
 #
 #   linux/packaging/ubuntu/build-deb.sh [--version X.Y.Z] [--nocheck] [--out DIR]
+#                                       [--update-repo OWNER/REPO]
+#
+# --update-repo: GitHub repository whose releases in-app updates come from
+# (default: upstream LewisOrton/tailremote).
 #
 # Copies the tree to a scratch directory, places debian/ at its root, stamps
 # the version into debian/changelog, and runs dpkg-buildpackage -b.
@@ -11,11 +15,13 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 VERSION=""
 OUT="$ROOT/dist"
 NOCHECK=0
+UPDATE_REPO=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --nocheck) NOCHECK=1; shift ;;
+    --update-repo) UPDATE_REPO="$2"; shift 2 ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -42,6 +48,10 @@ else
   tar -C "$ROOT" --exclude=.git --exclude='build*' --exclude=dist -cf - . | tar -xf - -C "$SRC"
 fi
 cp -a "$HERE/debian" "$SRC/debian"
+if [[ -n "$UPDATE_REPO" ]]; then
+  [[ "$UPDATE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad --update-repo '$UPDATE_REPO'" >&2; exit 2; }
+  printf '%s\n' "$UPDATE_REPO" > "$SRC/debian/update-repo"
+fi
 sed -i "1s/.*/tailremote (${DEBVER}) ${CODENAME}; urgency=medium/" "$SRC/debian/changelog"
 # Reproducible: fixed timestamp from the changelog/commit.
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}"

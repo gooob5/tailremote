@@ -327,8 +327,20 @@ if(BUILD_TESTING)
     -Wall -Wextra -Werror
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
-  target_link_libraries(test_update_check PRIVATE pthread m)
+  find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+  target_link_libraries(test_update_check PRIVATE OpenSSL::Crypto pthread m)
   add_test(NAME test_update_check COMMAND test_update_check)
+  # Same tests for a build whose updates come from a fork's releases.
+  add_executable(test_update_check_fork
+    tests/test_update_check.c src/host/tr_update.c src/panel/tr_panel_layout.c src/tr_json.c src/tr_proc.c)
+  target_include_directories(test_update_check_fork PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${TR_SHARED_DIR}")
+  target_compile_definitions(test_update_check_fork PRIVATE _GNU_SOURCE
+    TR_UPDATE_FORK=1 TR_UPDATE_REPO="example-owner/tailremote")
+  target_compile_options(test_update_check_fork PRIVATE -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_libraries(test_update_check_fork PRIVATE OpenSSL::Crypto pthread m)
+  add_test(NAME test_update_check_fork COMMAND test_update_check_fork)
 
   add_executable(test_panel_browser
     tests/test_panel_browser.c
@@ -477,6 +489,13 @@ endif()
 # ---- Install rules (used by the Ubuntu .deb; the Arch PKGBUILD installs by hand) ----
 set(TAILREMOTE_PACKAGE_FORMAT "arch" CACHE STRING "Package format for in-app update commands: arch or deb")
 set(TAILREMOTE_DEB_RELEASE "" CACHE STRING "Ubuntu release a .deb is built for (e.g. 24.04); selects its update manifest entry")
+set(TAILREMOTE_UPDATE_REPO "" CACHE STRING "owner/repo whose GitHub releases in-app updates come from (empty: upstream)")
+if(TAILREMOTE_UPDATE_REPO AND NOT TAILREMOTE_UPDATE_REPO STREQUAL "LewisOrton/tailremote")
+  if(NOT TAILREMOTE_UPDATE_REPO MATCHES "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+    message(FATAL_ERROR "TAILREMOTE_UPDATE_REPO must be owner/repo, got '${TAILREMOTE_UPDATE_REPO}'")
+  endif()
+  target_compile_definitions(tailremote PRIVATE TR_UPDATE_FORK=1 TR_UPDATE_REPO="${TAILREMOTE_UPDATE_REPO}")
+endif()
 if(TAILREMOTE_PACKAGE_FORMAT STREQUAL "deb")
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_PACKAGE_DEB=1)
   if(TAILREMOTE_DEB_RELEASE MATCHES "^[0-9]+\\.[0-9]+$")

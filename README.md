@@ -248,7 +248,7 @@ See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`maco
 
 On Linux, TailRemote runs on Omarchy (Hyprland) and on Ubuntu 24.04 / 26.04 with GNOME, KDE Plasma and X11 desktops ([Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 
-> **This fork (gooob5/tailremote)** carries the Ubuntu port. Ubuntu packages and the installer are published in [this fork's releases](https://github.com/gooob5/tailremote/releases); macOS, Windows and Omarchy downloads come from [upstream](https://github.com/LewisOrton/tailremote). In-app update checks follow upstream's manifest, which has no Ubuntu packages yet: rerun the installer to update.
+> **This fork (gooob5/tailremote)** carries the Ubuntu port. Ubuntu packages and the installer are published in [this fork's releases](https://github.com/gooob5/tailremote/releases); macOS, Windows and Omarchy downloads come from [upstream](https://github.com/LewisOrton/tailremote). Ubuntu packages from 2.2.2 on update from this fork's releases: run `tailremote update` (or click Update in the panel). On 2.2.1, rerun the installer once.
 
 TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
 

@@ -1,12 +1,13 @@
 #!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
-    echo "TailRemote installed. Enable it for your user (not as root):"
-    echo "    systemctl --user enable --now tailremote-host.service"
-    echo "or toggle 'Launch at login' in the TailRemote panel. Guide: /usr/share/doc/tailremote/UBUNTU.md"
-    if [ -n "$2" ]; then
-        echo "Upgraded from $2: running hosts pick up the new binary after"
-        echo "    systemctl --user restart tailremote-host.service"
+    if [ -z "$2" ]; then
+        echo "TailRemote installed. Enable it for your user (not as root):"
+        echo "    systemctl --user enable --now tailremote-host.service"
+        echo "or toggle 'Launch at login' in the TailRemote panel. Guide: /usr/share/doc/tailremote/UBUNTU.md"
+    else
+        echo "TailRemote upgraded from $2. 'tailremote update' restarts the host for you;"
+        echo "otherwise run: systemctl --user restart tailremote-host.service"
     fi
 fi
 #DEBHELPER#

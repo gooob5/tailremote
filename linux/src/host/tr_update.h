@@ -8,7 +8,19 @@
 extern "C" {
 #endif
 
+/* Release repository whose packages updates may come from. A build for
+ * another repository (a fork that publishes its own releases) sets
+ * TR_UPDATE_REPO at configure time (TAILREMOTE_UPDATE_REPO); it then reads
+ * that repository's latest.json and trusts only its release downloads. */
+#define TR_UPDATE_UPSTREAM_REPO "LewisOrton/tailremote"
+#ifndef TR_UPDATE_REPO
+#define TR_UPDATE_REPO TR_UPDATE_UPSTREAM_REPO
+#endif
+#if defined(TR_UPDATE_FORK)
+#define TR_UPDATE_DEFAULT_URL "https://github.com/" TR_UPDATE_REPO "/releases/latest/download/latest.json"
+#else
 #define TR_UPDATE_DEFAULT_URL "https://updates.tailremote.com/latest.json"
+#endif
 
 typedef struct {
     bool available;
@@ -17,6 +29,7 @@ typedef struct {
     char notes[512];
     char release_url[320];
     char pkg_url[320];
+    char pkg_sha256[65]; /* lowercase hex from the manifest, or "" */
 } tr_update_info_t;
 
 /* Packaging the running binary was built for (TAILREMOTE_PACKAGE_FORMAT). */
@@ -63,11 +76,24 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
 bool tr_update_parse_manifest_for(tr_pkg_format_t fmt, const char *json, size_t json_len,
                                   const char *current_version, tr_update_info_t *out);
 /*
- * DEB: requires a trusted pkg_url (no release asset naming is guessed);
- * command downloads to a private temp dir, then `sudo apt install` the file.
+ * DEB: requires a trusted pkg_url (no release asset naming is guessed); the
+ * command is `tailremote update`, which re-reads the manifest, downloads the
+ * package and checks its SHA-256 before installing it with apt.
  */
 bool tr_update_format_command_for(tr_pkg_format_t fmt, const char *latest_version,
                                   const char *pkg_url, char *out, size_t cap);
+
+/* True if url is a release download of TR_UPDATE_REPO (or upstream's mirror
+ * in upstream builds). */
+bool tr_update_is_trusted_pkg_url(const char *url);
+
+/*
+ * `tailremote update [--check]`: check the manifest and, for .deb builds,
+ * download the package, verify its SHA-256 against the manifest and install
+ * it with `sudo apt-get install`, then restart the user service. Arch builds
+ * print the pacman command. Returns a process exit status.
+ */
+int tr_update_cli(const char *current_version, bool check_only);
 
 #ifdef __cplusplus
 }

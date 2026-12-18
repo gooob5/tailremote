@@ -53,9 +53,14 @@ sudo apt install ./tailremote-*-ubuntu*.deb
 systemctl --user enable --now tailremote-host.service
 ```
 
-To build the package yourself, see "Build from source". Packages from this
-fork are not offered by in-app update checks (they follow upstream's
-manifest): to update, rerun the installer.
+To build the package yourself, see "Build from source".
+
+**Updating.** Run `tailremote update`, or click Update in the panel when it
+offers one; the host also shows a notification when a release is out.
+`tailremote update` reads the project's update manifest, downloads the
+package for your Ubuntu release from the project's GitHub releases, checks
+its SHA-256 against the manifest, installs it with apt and restarts the
+host. `tailremote update --check` only checks.
 
 The package installs:
 

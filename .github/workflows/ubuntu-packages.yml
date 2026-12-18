@@ -73,7 +73,8 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
           git config --global --add safe.directory "$PWD"
           linux/packaging/ubuntu/build-deb.sh --version 0.0.1 --nocheck --out dist/old
-          linux/packaging/ubuntu/build-deb.sh --version "$VERSION" --out dist
+          # In-app updates come from the releases of the repository that builds them.
+          linux/packaging/ubuntu/build-deb.sh --version "$VERSION" --update-repo "$GITHUB_REPOSITORY" --out dist
 
       - name: Lintian
         shell: bash

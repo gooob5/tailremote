@@ -3,9 +3,16 @@
 #include "tr_proc.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <openssl/evp.h>
 
 typedef struct {
     int parts[4];
@@ -199,10 +206,31 @@ bool tr_update_is_safe_url(const char *url) {
     return true;
 }
 
-static bool is_trusted_pkg_url(const char *url) {
+#define TR_UPDATE_GH_PREFIX "https://github.com/" TR_UPDATE_REPO "/releases/download/"
+
+bool tr_update_is_trusted_pkg_url(const char *url) {
     if (!tr_update_is_safe_url(url)) return false;
-    return strncmp(url, "https://github.com/LewisOrton/tailremote/releases/download/", 59) == 0 ||
-           strncmp(url, "https://dl.tailremote.com/releases/", 35) == 0;
+    if (strncmp(url, TR_UPDATE_GH_PREFIX, sizeof(TR_UPDATE_GH_PREFIX) - 1) == 0) return true;
+#if !defined(TR_UPDATE_FORK)
+    if (strncmp(url, "https://dl.tailremote.com/releases/", 35) == 0) return true;
+#endif
+    return false;
+}
+
+static bool is_trusted_pkg_url(const char *url) {
+    return tr_update_is_trusted_pkg_url(url);
+}
+
+static bool copy_sha256_hex(const char *in, char out[65]) {
+    out[0] = '\0';
+    if (!in || strlen(in) != 64) return false;
+    for (int i = 0; i < 64; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (!isxdigit(c)) return false;
+        out[i] = (char)tolower(c);
+    }
+    out[64] = '\0';
+    return true;
 }
 
 tr_pkg_format_t tr_update_pkg_format(void) {
@@ -288,7 +316,7 @@ bool tr_update_parse_manifest_for(tr_pkg_format_t fmt, const char *json, size_t 
         snprintf(out->release_url, sizeof(out->release_url), "%s", rel_url);
     } else {
         snprintf(out->release_url, sizeof(out->release_url),
-                 "https://github.com/LewisOrton/tailremote/releases/tag/v%s", norm_ver);
+                 "https://github.com/" TR_UPDATE_REPO "/releases/tag/v%s", norm_ver);
     }
 
     if (tr_jv_is_obj(linux_plat)) {
@@ -303,6 +331,7 @@ bool tr_update_parse_manifest_for(tr_pkg_format_t fmt, const char *json, size_t 
         if (pkg && tr_update_is_safe_url(pkg)) {
             snprintf(out->pkg_url, sizeof(out->pkg_url), "%s", pkg);
         }
+        (void)copy_sha256_hex(tr_jv_str(tr_jv_get(linux_plat, "sha256"), NULL), out->pkg_sha256);
     }
 
     tr_json_free(root);
@@ -331,11 +360,9 @@ bool tr_update_format_command_for(tr_pkg_format_t fmt, const char *latest_versio
         if (!pkg_url || !is_trusted_pkg_url(pkg_url)) return false;
         size_t ul = strlen(pkg_url);
         if (ul < 5 || strcmp(pkg_url + ul - 4, ".deb") != 0) return false;
-        int n = snprintf(out, cap,
-                         "d=$(mktemp -d) && curl -fL --proto '=https' -o \"$d/tailremote.deb\" '%s' && "
-                         "sudo apt-get install -y \"$d/tailremote.deb\" && rm -rf \"$d\" && "
-                         "systemctl --user restart tailremote-host.service",
-                         pkg_url);
+        /* `tailremote update` fetches the manifest again and verifies the
+         * package's SHA-256 before apt sees it. */
+        int n = snprintf(out, cap, "tailremote update");
         return n > 0 && (size_t)n < cap;
     }
 
@@ -344,7 +371,7 @@ bool tr_update_format_command_for(tr_pkg_format_t fmt, const char *latest_versio
         snprintf(url_buf, sizeof(url_buf), "%s", pkg_url);
     } else {
         snprintf(url_buf, sizeof(url_buf),
-                 "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote-%s-1-x86_64.pkg.tar.zst",
+                 "https://github.com/" TR_UPDATE_REPO "/releases/download/v%s/tailremote-%s-1-x86_64.pkg.tar.zst",
                  norm_ver, norm_ver);
     }
 
@@ -470,4 +497,133 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
     bool ok = tr_update_parse_manifest(body, body_len, current_version, out);
     free(body);
     return ok;
+}
+
+/* ---- `tailremote update` ---- */
+
+static int run_interactive(const char *const *argv) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static bool sha256_file_hex(const char *path, char out[65]) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    bool ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
+    unsigned char buf[65536];
+    ssize_t n;
+    while (ok && (n = read(fd, buf, sizeof(buf))) != 0) {
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        ok = EVP_DigestUpdate(ctx, buf, (size_t)n) == 1;
+    }
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int mdlen = 0;
+    if (ok) ok = EVP_DigestFinal_ex(ctx, md, &mdlen) == 1 && mdlen == 32;
+    EVP_MD_CTX_free(ctx);
+    close(fd);
+    if (!ok) return false;
+    for (unsigned int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", md[i]);
+    return true;
+}
+
+int tr_update_cli(const char *current_version, bool check_only) {
+    tr_update_info_t info;
+    if (!tr_update_fetch(current_version, NULL, &info)) {
+        fprintf(stderr, "Could not check for updates (network error or no update information).\n");
+        return 1;
+    }
+    printf("Installed: %s\nLatest:    %s\n", current_version, info.latest);
+    if (!info.available) {
+        printf("TailRemote is up to date.\n");
+        return 0;
+    }
+    if (check_only) {
+        printf("Update available: run 'tailremote update'.\n");
+        if (info.release_url[0]) printf("Release notes: %s\n", info.release_url);
+        return 0;
+    }
+    if (tr_update_pkg_format() != TR_PKG_DEB) {
+        char cmd[768];
+        if (!tr_update_format_command(info.latest, info.pkg_url, cmd, sizeof(cmd))) {
+            fprintf(stderr, "No update command available for this package.\n");
+            return 1;
+        }
+        printf("Run: %s\n", cmd);
+        return 0;
+    }
+
+    const char *url = info.pkg_url;
+    size_t ul = strlen(url);
+    if (!is_trusted_pkg_url(url) || ul < 5 || strcmp(url + ul - 4, ".deb") != 0) {
+        fprintf(stderr, "The update information has no trusted package for %s.\n",
+                tr_update_platform_key(TR_PKG_DEB));
+        return 1;
+    }
+    if (!info.pkg_sha256[0]) {
+        fprintf(stderr, "The update information has no SHA-256 for the package; not installing it.\n");
+        return 1;
+    }
+
+    char dir[] = "/tmp/tailremote-update.XXXXXX";
+    if (!mkdtemp(dir)) {
+        perror("mkdtemp");
+        return 1;
+    }
+    char file[sizeof(dir) + 32];
+    snprintf(file, sizeof(file), "%s/tailremote.deb", dir);
+    int rc = 1;
+
+    printf("Downloading %s\n", url);
+    fflush(stdout);
+    const char *curl_argv[] = {
+        "curl", "-fL", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "10", "--max-time", "600", "-#", "-o", file, "--", url, NULL
+    };
+    char got[65];
+    if (run_interactive(curl_argv) != 0) {
+        fprintf(stderr, "Download failed.\n");
+    } else if (!sha256_file_hex(file, got)) {
+        fprintf(stderr, "Could not read the downloaded package.\n");
+    } else if (strcmp(got, info.pkg_sha256) != 0) {
+        fprintf(stderr, "Checksum mismatch: expected %s, got %s. Not installing.\n",
+                info.pkg_sha256, got);
+    } else {
+        printf("Checksum OK (%s)\nInstalling TailRemote %s with apt (sudo may ask for your password)\n",
+               got, info.latest);
+        fflush(stdout);
+        /* apt's sandbox user must be able to read the file. */
+        (void)chmod(dir, 0755);
+        (void)chmod(file, 0644);
+        const char *apt_argv[] = {
+            "sudo", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1",
+            "apt-get", "install", "-y", "-qq", "-o", "Dpkg::Use-Pty=0", file, NULL
+        };
+        if (run_interactive(apt_argv) != 0) {
+            fprintf(stderr, "apt-get install failed.\n");
+        } else {
+            rc = 0;
+            const char *restart_argv[] = {
+                "systemctl", "--user", "try-restart", "tailremote-host.service", NULL
+            };
+            (void)run_interactive(restart_argv);
+            printf("Updated to TailRemote %s.\n", info.latest);
+        }
+    }
+    unlink(file);
+    rmdir(dir);
+    return rc;
 }
