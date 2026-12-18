@@ -61,6 +61,11 @@ ORACLE_PID=$!
 for _ in $(seq 1 50); do grep -q ready "$TR_ORACLE_LOG" 2>/dev/null && break; sleep 0.1; done
 
 start_host() {
+  # The checks below drive windows on the session's own monitor; the
+  # automatic virtual display (default on) is tested by its own suite.
+  mkdir -p "$TR_HOME/.config/tailremote"
+  [[ -f "$TR_HOME/.config/tailremote/settings.json" ]] || \
+    printf '{"autoVirtualDisplay":%s}\n' "${TR_AUTO_VD:-false}" > "$TR_HOME/.config/tailremote/settings.json"
   HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_HOME/.config" \
     TAILREMOTE_DEBUG_INPUT=1 "$BIN" up --direct --token "$TR_TOKEN" --no-serve --port 7442 --web-dir "$ROOT/web" >>"$HOSTLOG" 2>&1 &
   echo $! >"$WORK/host.pid"

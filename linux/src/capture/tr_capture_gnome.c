@@ -26,6 +26,7 @@
 #include <systemd/sd-bus.h>
 #include "capture/tr_pw_video.h"
 #include "gnome/tr_mutter.h"
+#include "tr_settings.h"
 
 typedef struct {
     char        display_id[64];
@@ -247,16 +248,34 @@ static const tr_capture_alt_ops_t k_gnome_capture = {
 /* ---------------- displays ---------------- */
 
 static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_name, size_t cap) {
-    (void)scale; /* Mutter picks the virtual monitor scale from its own policy. */
     if (!tr_desktop_supports_virtual_displays()) return -1;
     const char *name = "TAILREMOTE";
-    if (tr_mutter_virtual_ensure(name, w, h, fps) != 0) return -1;
+    /* Automatic virtual display (default): the virtual display becomes the
+     * only output. Save the real layout before Mutter rearranges it for the
+     * new monitor; resizes keep the layout saved first. */
+    bool solo = tr_settings_load_auto_virtual_display();
+    if (solo && tr_mutter_display_save() != 0) {
+        fprintf(stderr, "[tailremote] gnome: could not save the monitor layout; real monitors stay on\n");
+        solo = false;
+    }
+    if (tr_mutter_virtual_ensure(name, w, h, fps) != 0) {
+        if (solo && !tr_mutter_virtual_exists(name)) (void)tr_mutter_display_restore();
+        return -1;
+    }
+    if (solo && tr_mutter_display_solo(name, scale > 0 ? scale : 1.0) != 0) {
+        fprintf(stderr, "[tailremote] gnome: could not turn the real monitors off\n");
+    }
     if (out_name && cap) snprintf(out_name, cap, "%s", name);
     return 0;
 }
 
 static int gdisp_remove_headless(const char *name) {
-    return tr_mutter_virtual_remove(name && name[0] ? name : "TAILREMOTE");
+    int rc = tr_mutter_virtual_remove(name && name[0] ? name : "TAILREMOTE");
+    /* Real monitors back exactly as they were (no-op if nothing was saved). */
+    if (tr_mutter_display_restore() != 0) {
+        fprintf(stderr, "[tailremote] gnome: could not restore the monitor layout\n");
+    }
+    return rc;
 }
 
 static void gdisp_wake_dpms(void) {

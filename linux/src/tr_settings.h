@@ -33,6 +33,12 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg);
 bool tr_settings_load_share_tab_is_direct(void);
 bool tr_settings_save_share_tab_is_direct(bool is_direct);
 
+/* Automatic virtual display: on viewer connect, stream a virtual display at
+ * the viewer's size and turn the real monitors off until the last viewer
+ * leaves (GNOME). Default on. */
+bool tr_settings_load_auto_virtual_display(void);
+bool tr_settings_save_auto_virtual_display(bool enabled);
+
 #ifdef __cplusplus
 }
 #endif

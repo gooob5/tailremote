@@ -17,6 +17,7 @@
 #include <signal.h>
 #include <stdbool.h>
 #include "host/tr_update.h"
+#include "tr_settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,6 +73,9 @@ static void print_help(void) {
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
         "  tailremote copy [--type M]  Put stdin on the desktop clipboard (GNOME, X11; wl-copy elsewhere)\n"
         "  tailremote update [--check] Update to the latest release (checks the package's SHA-256)\n"
+        "  tailremote set auto-virtual-display on|off\n"
+        "                              GNOME: stream a virtual display at the viewer's size and\n"
+        "                              turn the real monitors off while connected (default on)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -259,6 +263,11 @@ static void print_local_diagnostics(void) {
     tr_desktop_t backend = tr_desktop_backend();
     printf("Desktop:    %s backend, virtual displays %s (override: TAILREMOTE_BACKEND)\n",
            tr_desktop_name(backend), tr_desktop_supports_virtual_displays() ? "supported" : "not supported");
+    if (backend == TR_DESKTOP_GNOME && tr_desktop_supports_virtual_displays()) {
+        printf("Auto display: %s\n", tr_settings_load_auto_virtual_display()
+               ? "on (viewers get a virtual display at their size; real monitors off while connected)"
+               : "off (tailremote set auto-virtual-display on)");
+    }
 
     const char *render_state = "none";
     struct stat st;
@@ -722,6 +731,21 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "copy") == 0) {
         return tr_cmd_copy(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "set") == 0) {
+        if (argc == 4 && strcmp(argv[2], "auto-virtual-display") == 0 &&
+            (strcmp(argv[3], "on") == 0 || strcmp(argv[3], "off") == 0)) {
+            bool on = strcmp(argv[3], "on") == 0;
+            if (!tr_settings_save_auto_virtual_display(on)) {
+                fprintf(stderr, "Could not save the setting.\n");
+                return 1;
+            }
+            printf("Automatic virtual display %s. It applies from the next viewer connection.\n",
+                   on ? "on" : "off");
+            return 0;
+        }
+        fprintf(stderr, "Usage: tailremote set auto-virtual-display on|off\n");
+        return 2;
     }
     if (strcmp(argv[1], "update") == 0) {
         bool check_only = argc > 2 && strcmp(argv[2], "--check") == 0;

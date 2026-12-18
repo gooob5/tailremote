@@ -51,6 +51,8 @@ export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=GNOME
 export WAYLAND_DISPLAY=tr-wayland-0
 extra=()
+# TR_GNOME_EXTRA_MONITOR=WxH: a second monitor (multi-monitor layout tests).
+[[ -n "${TR_GNOME_EXTRA_MONITOR:-}" ]] && extra+=(--virtual-monitor "$TR_GNOME_EXTRA_MONITOR")
 # TR_GNOME_DEBUG=1: expose org.gnome.Shell.DebugControl for diagnostics.
 [[ -n "${TR_GNOME_DEBUG:-}" ]] && extra+=(--debug-control)
 gnome-shell --headless --wayland --no-x11 --wayland-display "$WAYLAND_DISPLAY" \

@@ -82,6 +82,10 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     bool vdisp = tr_desktop_supports_virtual_displays();
     tr_jb_kv_bool(&jb, "virtualDisplays", vdisp);
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", vdisp);
+    /* Viewer creates a virtual display at its own size on connect; the real
+     * monitors stay off while it is in use (GNOME only). */
+    tr_jb_kv_bool(&jb, "autoVirtualDisplay",
+                  vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));
 
     tr_jb_kv_arr_begin(&jb, "sessions");
