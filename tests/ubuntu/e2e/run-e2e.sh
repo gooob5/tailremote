@@ -60,13 +60,23 @@ python3 "$HERE/input_oracle.py" "$TR_ORACLE_LOG" >>"$WORK/oracle.out" 2>&1 &
 ORACLE_PID=$!
 for _ in $(seq 1 50); do grep -q ready "$TR_ORACLE_LOG" 2>/dev/null && break; sleep 0.1; done
 
+# A stand-in for Steam: records how it was started (game streaming checks).
+mkdir -p "$WORK/fakebin"
+cat >"$WORK/fakebin/steam" <<FAKE
+#!/bin/sh
+echo "\$*" >>"$WORK/steam.log"
+FAKE
+chmod +x "$WORK/fakebin/steam"
+export TR_STEAM_LOG="$WORK/steam.log"
+export TR_STEAM_SET_CMD="env HOME=$TR_HOME XDG_CONFIG_HOME=$TR_HOME/.config $BIN set steam-on-connect"
+
 start_host() {
   # The checks below drive windows on the session's own monitor; the
-  # automatic virtual display (default on) is tested by its own suite.
+  # automatic virtual display (opt-in) is tested by its own suite.
   mkdir -p "$TR_HOME/.config/tailremote"
   [[ -f "$TR_HOME/.config/tailremote/settings.json" ]] || \
     printf '{"autoVirtualDisplay":%s}\n' "${TR_AUTO_VD:-false}" > "$TR_HOME/.config/tailremote/settings.json"
-  HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_HOME/.config" \
+  HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_HOME/.config" PATH="$WORK/fakebin:$PATH" TAILREMOTE_STEAM_LAUNCH_GAP_MS=1000 \
     TAILREMOTE_DEBUG_INPUT=1 "$BIN" up --direct --token "$TR_TOKEN" --no-serve --port 7442 --web-dir "$ROOT/web" >>"$HOSTLOG" 2>&1 &
   echo $! >"$WORK/host.pid"
   for _ in $(seq 1 50); do

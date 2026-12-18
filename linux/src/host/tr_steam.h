@@ -1,0 +1,51 @@
+#pragma once
+/*
+ * Steam Big Picture launcher for game streaming.
+ *
+ * When a viewer asks for it (launch URL parameter steam=1) or the host owner
+ * turned on "steam-on-connect", the first viewer to connect makes the host
+ * open Steam's Big Picture mode, so the stream shows a console-style
+ * interface the Steam Deck's controller can drive. Runs as the user; nothing
+ * here needs root.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    TR_STEAM_NONE = 0,
+    TR_STEAM_NATIVE,   /* steam executable (deb, apt, snap) */
+    TR_STEAM_FLATPAK,  /* com.valvesoftware.Steam, started with flatpak run */
+} tr_steam_kind_t;
+
+/* Look for Steam in path_env (a PATH string; the usual distro locations are
+ * tried too). For a Flatpak install exe_out is the flatpak executable. The
+ * Flatpak app is looked for under home and system_flatpak_dir (NULL = the
+ * default /var/lib/flatpak). */
+tr_steam_kind_t tr_steam_detect_in(const char *path_env, const char *home, const char *system_flatpak_dir,
+                                   char *exe_out, size_t cap);
+
+/* Same, for this process's PATH and HOME. */
+tr_steam_kind_t tr_steam_detect(char *exe_out, size_t cap);
+bool tr_steam_available(void);
+
+/* Build the command: argv[0] = exe. Returns the argument count, 0 if none. */
+int tr_steam_command(tr_steam_kind_t kind, const char *exe, const char *argv_out[6]);
+
+/* True when a new launch is allowed: none yet, or min_gap_ms has passed. */
+bool tr_steam_gap_ok(uint64_t last_ms, uint64_t now_ms, uint64_t min_gap_ms);
+
+/* Open Big Picture (steam steam://open/bigpicture) detached from the host.
+ * Starts Steam if it is not running. Skipped, and false returned, if Steam is
+ * missing or a launch happened in the last 60 s (a viewer that reloads must
+ * not pull a running game back to the Big Picture menu). */
+bool tr_steam_launch_bigpicture(void);
+
+#ifdef __cplusplus
+}
+#endif

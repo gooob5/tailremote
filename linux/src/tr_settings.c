@@ -209,10 +209,18 @@ static int parse_auto_vd_from_doc(const tr_jv_t *root) {
     return tr_jv_bool(v, true) ? 1 : 0;
 }
 
+/* steamOnConnect: -1 when absent (default off). */
+static int parse_steam_from_doc(const tr_jv_t *root) {
+    if (!root) return -1;
+    const tr_jv_t *v = tr_jv_get(root, "steamOnConnect");
+    if (!v) return -1;
+    return tr_jv_bool(v, false) ? 1 : 0;
+}
+
 static bool write_settings_state_locked(const char *path,
                                         const tr_direct_settings_t *dn,
                                         bool share_tab_direct,
-                                        int auto_vd) {
+                                        int auto_vd, int steam) {
     tr_jb_t jb;
     tr_jb_init(&jb, 256);
     tr_jb_obj_begin(&jb);
@@ -223,6 +231,7 @@ static bool write_settings_state_locked(const char *path,
     tr_jb_obj_end(&jb);
     tr_jb_kv_str(&jb, "shareTab", share_tab_direct ? "direct" : "tailscale");
     if (auto_vd >= 0) tr_jb_kv_bool(&jb, "autoVirtualDisplay", auto_vd == 1);
+    if (steam >= 0) tr_jb_kv_bool(&jb, "steamOnConnect", steam == 1);
     tr_jb_obj_end(&jb);
 
     size_t len = 0;
@@ -249,8 +258,9 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg) {
     tr_jv_t *root = read_settings_doc();
     bool share_tab_direct = parse_share_tab_from_doc(root);
     int auto_vd = parse_auto_vd_from_doc(root);
+    int steam = parse_steam_from_doc(root);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, cfg, share_tab_direct, auto_vd);
+    bool ok = write_settings_state_locked(path, cfg, share_tab_direct, auto_vd, steam);
     tr_settings_lock_release(lock_fd);
     return ok;
 }
@@ -271,8 +281,9 @@ bool tr_settings_save_share_tab_is_direct(bool is_direct) {
     tr_direct_settings_t dn;
     parse_direct_from_doc(root, &dn);
     int auto_vd = parse_auto_vd_from_doc(root);
+    int steam = parse_steam_from_doc(root);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, &dn, is_direct, auto_vd);
+    bool ok = write_settings_state_locked(path, &dn, is_direct, auto_vd, steam);
     tr_settings_lock_release(lock_fd);
     return ok;
 }
@@ -281,7 +292,7 @@ bool tr_settings_load_auto_virtual_display(void) {
     tr_jv_t *root = read_settings_doc();
     int v = parse_auto_vd_from_doc(root);
     tr_json_free(root);
-    return v != 0; /* default: on */
+    return v == 1; /* default: off until it is proven on real multi-monitor hardware */
 }
 
 bool tr_settings_save_auto_virtual_display(bool enabled) {
@@ -293,8 +304,32 @@ bool tr_settings_save_auto_virtual_display(bool enabled) {
     tr_direct_settings_t dn;
     parse_direct_from_doc(root, &dn);
     bool share_tab_direct = parse_share_tab_from_doc(root);
+    int steam = parse_steam_from_doc(root);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, &dn, share_tab_direct, enabled ? 1 : 0);
+    bool ok = write_settings_state_locked(path, &dn, share_tab_direct, enabled ? 1 : 0, steam);
+    tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_load_steam_on_connect(void) {
+    tr_jv_t *root = read_settings_doc();
+    int v = parse_steam_from_doc(root);
+    tr_json_free(root);
+    return v == 1; /* default: off */
+}
+
+bool tr_settings_save_steam_on_connect(bool enabled) {
+    char path[PATH_MAX];
+    if (!tr_settings_path(path, sizeof(path))) return false;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return false;
+    tr_jv_t *root = read_settings_doc();
+    tr_direct_settings_t dn;
+    parse_direct_from_doc(root, &dn);
+    bool share_tab_direct = parse_share_tab_from_doc(root);
+    int auto_vd = parse_auto_vd_from_doc(root);
+    tr_json_free(root);
+    bool ok = write_settings_state_locked(path, &dn, share_tab_direct, auto_vd, enabled ? 1 : 0);
     tr_settings_lock_release(lock_fd);
     return ok;
 }

@@ -1,4 +1,6 @@
 #include "tr_host_internal.h"
+#include "tr_settings.h"
+#include "tr_steam.h"
 
 #include <dlfcn.h>
 #include <stdio.h>
@@ -178,6 +180,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     bool want_audio = tr_jv_bool(tr_jv_get(body, "audio"), false);
     bool show_cursor = tr_jv_bool(tr_jv_get(body, "showCursor"), false);
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
+    /* Game streaming (launch parameters mode=game, steam=1). */
+    bool low_latency = tr_jv_bool(tr_jv_get(body, "lowLatency"), false);
+    bool launch_steam = tr_jv_bool(tr_jv_get(body, "launchSteam"), false);
     const char *codec_req = tr_jv_str(tr_jv_get(body, "codec"), "");
     const char *pref_codec = tr_jv_str(tr_jv_get(body, "preferredCodec"), "");
     int hevc_level = 0;
@@ -337,7 +342,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->direct = is_direct_req;
     s->fps = fps;
     s->max_bitrate_bps = max_bps;
-    s->target_bitrate_bps = max_bps > 12000000u ? 12000000u : max_bps;
+    /* Game streaming starts higher: fast motion at a handheld's resolution
+     * needs the bits at once instead of after the ramp-up. */
+    uint32_t start_bps = low_latency ? 25000000u : 12000000u;
+    s->target_bitrate_bps = max_bps > start_bps ? start_bps : max_bps;
     s->show_cursor = show_cursor;
     s->audio_enabled = want_audio;
     s->host = host;
@@ -432,7 +440,11 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
          host->direct_auth_gen != offer_direct_gen)) {
         direct_revoked = true;
     }
+    int others_active = 0;
     if (!stopping_now && !direct_revoked && !offer_invalidated) {
+        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+            if (host->sessions[i]) others_active++;
+        }
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             if (!host->sessions[i]) {
                 s->created_ms = tr_host_now_ms();
@@ -452,6 +464,12 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
     pthread_mutex_unlock(&host->mu);
     if (need_wake) tr_host_wake_reaper(host);
+
+    /* Steam Big Picture for the first viewer only: a second viewer, or a
+     * reload, must not pull a running game back to the menu. */
+    if (published && others_active == 0 && (launch_steam || tr_settings_load_steam_on_connect())) {
+        (void)tr_steam_launch_bigpicture();
+    }
 
     if (!published) {
         tr_host_teardown_session_resources(s);

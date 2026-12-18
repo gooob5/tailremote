@@ -2,6 +2,8 @@ import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js';
+import { launch } from './launch-params.js';
+import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -400,7 +402,11 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     await viewerHzReady;
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    // With the automatic virtual display there is one display for everyone:
+    // a viewer that joins while another is streaming it takes it as it is
+    // instead of resizing it under the other viewer.
+    const joinsOthers = host.autoVirtualDisplay && (host.connections || 0) > 0;
+    if (next.isVirtual && matchViewer && !phoneViewer && !joinsOthers) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
@@ -430,6 +436,11 @@ function startViewer() {
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
+    }
+    if (launch.game) {
+      // Game streaming: sound on, full quality, highest frame rate.
+      prefs.audio = true;
+      prefs.dataSaver = false;
     }
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
@@ -643,14 +654,44 @@ function startViewer() {
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
+  // Exit: end the stream cleanly, then back to the launcher (?return=URL) or close.
+  const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
+  const exitViewer = () => {
+    if (game?.isActive()) $('gameButton').click(); // gives back mouse and keyboard
+    document.exitPointerLock?.();
+    navigator.keyboard?.unlock?.();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    beginSelection();
+    retireOnPageHide(); // session ended on the host before we leave
+    if (returnUrl) {
+      location.assign(returnUrl);
+      return;
+    }
+    window.close();
+    setTimeout(() => {
+      if (!window.closed) showConnection(t('conn.ended'), true);
+    }, 300);
+  };
+  $('exitButton').onclick = exitViewer;
+  // Select + Start held on a controller does the same (kiosk mode has no
+  // pointer to reach the bar); only for launcher and game streaming opens.
+  const chord = launch.game || returnUrl ? createExitChord({ onFire: exitViewer }) : null;
+  const padButtons = chord ? (select, start, now) => chord.update(select, start, now) : undefined;
   deck = installSteamDeck({
     button: $('deckButton'),
+    onButtons: chord
+      ? (bytes) => {
+          const { select, start } = deckSelectStart(bytes);
+          chord.update(select, start, performance.now());
+        }
+      : undefined,
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
   });
   game = installGameInput({
     stage,
     skipPad: (pad) => deck?.isActive() && isDeckPad(pad),
+    onPadButtons: padButtons,
     button: $('gameButton'),
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
@@ -659,6 +700,17 @@ function startViewer() {
       api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', { showCursor: on }).catch(() => {});
     },
   });
+  if (launch.game) {
+    // Game streaming: the first click or key press captures the mouse and
+    // keyboard for the host, as if the Game button had been pressed.
+    const engage = () => {
+      if (game.isActive()) return stage.removeEventListener('pointerdown', engage, true);
+      if ($('gameButton').hidden) return; // host not ready yet: try the next click
+      stage.removeEventListener('pointerdown', engage, true);
+      $('gameButton').click();
+    };
+    stage.addEventListener('pointerdown', engage, true);
+  }
   panels = installPanels({
     panel,
     toolbar,

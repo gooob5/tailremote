@@ -3,11 +3,32 @@
 #include "tr_settings.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void handle_files_download(tailhttp_conn_t *conn, const tailhttp_req_t *req);
+
+/* A launch query worth keeping through the /t/<token> redirect (mode, steam,
+ * res, and a percent-encoded return URL): bounded, and only letters, digits,
+ * = & _ . , : - and well-formed %XX escapes. A raw control character, space
+ * or quote is never copied into the Location header, so it cannot add a header
+ * or script; an encoded one stays encoded. */
+static bool launch_query_ok(const char *q) {
+    if (!q || !q[0] || strlen(q) > 700) return false;
+    for (const char *c = q; *c; c++) {
+        if (*c == '%') {
+            if (!isxdigit((unsigned char)c[1]) || !isxdigit((unsigned char)c[2])) return false;
+            c += 2;
+            continue;
+        }
+        bool ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
+                  strchr("=&_.,:-", *c) != NULL;
+        if (!ok) return false;
+    }
+    return true;
+}
 
 #define TR_AUTH_MAX_FAILS            5
 #define TR_AUTH_WINDOW_MS            60000ULL
@@ -403,14 +424,18 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                 pthread_mutex_unlock(&host->mu);
                 if (tr_host_direct_token_matches(ptok, cur_tok)) {
                     auth_clear_failures(host, req->peer_ip);
-                    char hdr[320];
+                    /* Launch parameters (?mode=game&steam=1) survive the redirect; anything
+                     * outside a plain character set is dropped, so no header injection. */
+                    char loc[740] = "/";
+                    if (launch_query_ok(req->query)) snprintf(loc, sizeof(loc), "/?%s", req->query);
+                    char hdr[1200];
                     snprintf(hdr, sizeof(hdr),
-                             "Location: /\r\n"
+                             "Location: %s\r\n"
                              "Cache-Control: no-store\r\n"
                              "Referrer-Policy: no-referrer\r\n"
                              "X-Frame-Options: DENY\r\n"
                              "Set-Cookie: tr_auth=%s; HttpOnly; SameSite=Lax; Path=/\r\n",
-                             cur_tok);
+                             loc, cur_tok);
                     tailhttp_send_bytes(conn, 302, "text/plain", "", 0, hdr);
                     return;
                 }

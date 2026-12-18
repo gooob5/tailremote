@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
@@ -23,6 +24,7 @@
 #include "gnome/tr_mutter_layout.h"
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
+#include "host/tr_steam.h"
 #include <linux/input.h>
 
 static int g_checks, g_fail;
@@ -525,6 +527,64 @@ static void test_gamepad(void) {
     CHECK(tr_gamepad_diff(&a, &b, ev, 2) == 2);
 }
 
+static void touch_exec(const char *path) {
+    FILE *f = fopen(path, "w");
+    if (f) { fputs("#!/bin/sh\nexit 0\n", f); fclose(f); }
+    chmod(path, 0755);
+}
+
+static void test_steam(void) {
+    char root[] = "/tmp/tr-steam-XXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    char bin[256], home[256], sysfp[256], app[512], exe[512], p[512];
+    snprintf(bin, sizeof(bin), "%s/bin", root);
+    snprintf(home, sizeof(home), "%s/home", root);
+    snprintf(sysfp, sizeof(sysfp), "%s/flatpak", root);
+    mkdir(bin, 0755); mkdir(home, 0755); mkdir(sysfp, 0755);
+
+    /* Nothing installed. */
+    CHECK(tr_steam_detect_in(bin, home, sysfp, exe, sizeof(exe)) == TR_STEAM_NONE);
+
+    /* A native steam on PATH. */
+    snprintf(p, sizeof(p), "%s/steam", bin);
+    touch_exec(p);
+    CHECK(tr_steam_detect_in(bin, home, sysfp, exe, sizeof(exe)) == TR_STEAM_NATIVE);
+    CHECK(strcmp(exe, p) == 0);
+    const char *argv[6];
+    CHECK(tr_steam_command(TR_STEAM_NATIVE, exe, argv) == 2);
+    CHECK(strcmp(argv[0], p) == 0 && strcmp(argv[1], "steam://open/bigpicture") == 0 && argv[2] == NULL);
+    unlink(p);
+
+    /* A file that is not executable does not count. */
+    FILE *f = fopen(p, "w"); if (f) fclose(f);
+    chmod(p, 0644);
+    CHECK(tr_steam_detect_in(bin, home, sysfp, exe, sizeof(exe)) == TR_STEAM_NONE);
+    unlink(p);
+
+    /* The Flatpak app needs flatpak itself on PATH too. */
+    snprintf(app, sizeof(app), "%s/app", sysfp); mkdir(app, 0755);
+    snprintf(app, sizeof(app), "%s/app/com.valvesoftware.Steam", sysfp); mkdir(app, 0755);
+    CHECK(tr_steam_detect_in(bin, home, sysfp, exe, sizeof(exe)) == TR_STEAM_NONE);
+    snprintf(p, sizeof(p), "%s/flatpak", bin);
+    touch_exec(p);
+    CHECK(tr_steam_detect_in(bin, home, sysfp, exe, sizeof(exe)) == TR_STEAM_FLATPAK);
+    CHECK(tr_steam_command(TR_STEAM_FLATPAK, exe, argv) == 4);
+    CHECK(strcmp(argv[1], "run") == 0 && strcmp(argv[2], "com.valvesoftware.Steam") == 0 &&
+          strcmp(argv[3], "steam://open/bigpicture") == 0 && argv[4] == NULL);
+    CHECK(tr_steam_command(TR_STEAM_NONE, exe, argv) == 0);
+    CHECK(tr_steam_command(TR_STEAM_NATIVE, "", argv) == 0);
+
+    /* No relaunch inside the gap, even if the clock steps back. */
+    CHECK(tr_steam_gap_ok(0, 5, 60000));
+    CHECK(!tr_steam_gap_ok(1000, 30000, 60000));
+    CHECK(tr_steam_gap_ok(1000, 61000, 60000));
+    CHECK(tr_steam_gap_ok(90000, 1000, 60000));
+
+    char cmd[600];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
+    if (system(cmd) != 0) {}
+}
+
 static void test_steamdeck(void) {
     uint8_t r[64] = { 0x01, 0x00, 0x09, 0x40 };
     CHECK(tr_steamdeck_valid_input(r, 64));
@@ -571,6 +631,7 @@ int main(void) {
     test_monitor_layout();
     test_gamepad();
     test_steamdeck();
+    test_steam();
     test_x11_helpers();
     test_desktop_decide();
     test_portal_helpers();

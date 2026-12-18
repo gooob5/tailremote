@@ -250,7 +250,7 @@ static const tr_capture_alt_ops_t k_gnome_capture = {
 static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_name, size_t cap) {
     if (!tr_desktop_supports_virtual_displays()) return -1;
     const char *name = "TAILREMOTE";
-    /* Automatic virtual display (default): the virtual display becomes the
+    /* Automatic virtual display (opt-in): the virtual display becomes the
      * only output. Save the real layout before Mutter rearranges it for the
      * new monitor; resizes keep the layout saved first. */
     bool solo = tr_settings_load_auto_virtual_display();

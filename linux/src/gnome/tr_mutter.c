@@ -40,6 +40,7 @@ void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) { (vo
 bool tr_mutter_session_connector(tr_mutter_session_t *s, char *o, size_t c) { (void)s; (void)o; (void)c; return false; }
 void tr_mutter_session_ref(tr_mutter_session_t *s) { (void)s; }
 void tr_mutter_session_unref(tr_mutter_session_t *s) { (void)s; }
+void tr_mutter_session_stop(tr_mutter_session_t *s) { (void)s; }
 int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) { (void)s; (void)x; (void)y; return -1; }
 int tr_mutter_pointer_button(tr_mutter_session_t *s, int32_t b, bool p) { (void)s; (void)b; (void)p; return -1; }
 int tr_mutter_pointer_axis(tr_mutter_session_t *s, double x, double y, uint32_t f) { (void)s; (void)x; (void)y; (void)f; return -1; }
@@ -363,6 +364,20 @@ static void session_free(tr_mutter_session_t *s) {
 
 void tr_mutter_session_ref(tr_mutter_session_t *s) {
     if (s) atomic_fetch_add(&s->refs, 1);
+}
+
+/* Ends the Mutter session now, whoever still holds a reference. A virtual
+ * monitor lives exactly as long as its session; input and clipboard code
+ * keep references until they are pointed elsewhere, which would leave the
+ * old monitor listed while its replacement is created. */
+void tr_mutter_session_stop(tr_mutter_session_t *s) {
+    if (!s) return;
+    pthread_mutex_lock(&s->mu);
+    if (s->bus && s->rd_path[0] && !atomic_load(&s->closed)) {
+        sd_bus_call_method(s->bus, RD_BUS, s->rd_path, RDS_IFACE, "Stop", NULL, NULL, "");
+        atomic_store(&s->closed, true);
+    }
+    pthread_mutex_unlock(&s->mu);
 }
 
 void tr_mutter_session_unref(tr_mutter_session_t *s) {
@@ -848,6 +863,7 @@ static void virt_destroy_locked(virt_t *v) {
     if (v->video) tr_pw_video_destroy(v->video);
     if (v->sess) {
         tr_mutter_registry_drop(v->name, v->sess);
+        tr_mutter_session_stop(v->sess);
         tr_mutter_session_unref(v->sess);
     }
     memset(v, 0, sizeof(*v));
@@ -886,6 +902,7 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
     /* Mutter drops the old monitor asynchronously and reuses its connector
      * name for the next one. Snapshotting while the old connector is still
      * listed would hide the new monitor, so wait for it to go first. */
+    bool still_listed = false;
     for (int tries = 0; old_connector[0] && tries < 40; tries++) {
         char cur[16][64];
         int ncur = list_connectors(cur, 16);
@@ -895,6 +912,15 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
         }
         if (!present) break;
         usleep(50000);
+        if (tries == 39) still_listed = true;
+    }
+    if (still_listed) {
+        /* Two TailRemote monitors at once make gnome-shell 50 crash, which
+         * ends the whole desktop session. Fail the resize instead. */
+        fprintf(stderr, "[tailremote] mutter: previous virtual monitor %s is still listed; not creating another\n",
+                old_connector);
+        pthread_mutex_unlock(&g_virt_mu);
+        return -1;
     }
     v = NULL;
     for (int i = 0; i < TR_VIRT_MAX; i++) {
@@ -1420,6 +1446,7 @@ int tr_mutter_display_save(void) {
             g_disp_layout = keep;
             g_disp_saved = true;
             layout_file_write(&keep);
+            fprintf(stderr, "[tailremote] mutter: saved the monitor layout (%d logical monitor(s))\n", keep.n_lm);
         } else {
             r = -ENOENT;
         }
@@ -1431,6 +1458,7 @@ int tr_mutter_display_save(void) {
 }
 
 int tr_mutter_display_solo(const char *virtual_name, double want_scale) {
+    int64_t t_start = mono_ms();
     char conn[64] = "";
     pthread_mutex_lock(&g_virt_mu);
     virt_t *v = virtual_name ? virt_find_locked(virtual_name) : NULL;
@@ -1473,6 +1501,8 @@ int tr_mutter_display_solo(const char *virtual_name, double want_scale) {
     }
     free(st);
     sd_bus_flush_close_unref(bus);
+    fprintf(stderr, "[tailremote] mutter: real monitors off, %s alone: %s (%lld ms)\n", conn,
+            r < 0 ? "FAILED" : "ok", (long long)(mono_ms() - t_start));
     return r < 0 ? r : 0;
 }
 
@@ -1513,6 +1543,7 @@ static void layout_fit_to_state(tr_layout_t *l, const lay_state_t *st) {
 
 static int restore_locked(void) {
     if (!g_disp_saved) return 0;
+    int64_t t_start = mono_ms();
     sd_bus *bus = NULL;
     int r = sd_bus_open_user(&bus);
     if (r < 0) return r;
@@ -1550,6 +1581,8 @@ static int restore_locked(void) {
         g_disp_saved = false;
         layout_file_remove();
     }
+    fprintf(stderr, "[tailremote] mutter: monitor layout restore: %s (%lld ms)\n", r >= 0 ? "ok" : "FAILED",
+            (long long)(mono_ms() - t_start));
     free(st);
     sd_bus_flush_close_unref(bus);
     return r < 0 ? r : 0;
