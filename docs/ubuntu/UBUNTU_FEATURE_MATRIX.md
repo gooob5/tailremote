@@ -14,18 +14,24 @@ Each cell says how the feature was verified:
 - **No**: not supported on this desktop.
 - **Not verified**: expected to work, but never tested.
 
-All VM testing ran on arm64. amd64 has been built in CI configuration only;
-no amd64 run has been recorded.
+VM testing ran on arm64.
+
+GitHub Actions ran on amd64 and arm64 (run 50217500465):
+
+- Build, unit tests, ASan unit tests, `.deb`, lintian and package lifecycle
+  on 24.04 and 26.04, both architectures.
+- The live 24.04 job on the amd64 runner: GNOME `test_gnome_live`, GNOME
+  e2e 44/44, KWin X11 e2e 41/41 and GNOME-on-Xorg e2e 41/41.
 
 ## Desktops and backends
 
 | Desktop / session | 24.04 | 26.04 | Backend |
 |---|---|---|---|
-| GNOME Wayland | E2E 44/44; HW (GNOME, NVENC) | E2E 44/44 | `gnome` |
-| GNOME on Xorg | E2E 39/39 | No (GNOME 50 has no Xorg session) | `gnome` |
+| GNOME Wayland | E2E 44/44 (arm64 VM, amd64 CI); HW (GNOME, NVENC) | E2E 44/44 | `gnome` |
+| GNOME on Xorg | E2E 39/39 (arm64 VM), 41/41 (amd64 CI) | No (GNOME 50 has no Xorg session) | `gnome` |
 | KDE Plasma Wayland, pre-authorized | E2E 41/41 (Plasma 5.27) | E2E 41/41, two runs (Plasma 6.6) | `portal` |
 | KDE Plasma Wayland, without pre-authorization | E2E 39/39 (5.27 shows a notification only) | Not automated (Plasma 6 shows a consent dialog) | `portal` |
-| KDE Plasma X11 (KWin) | E2E 41/41 | Not verified (26.04 ships no `kwin_x11`) | `x11` |
+| KDE Plasma X11 (KWin) | E2E 41/41 (arm64 VM, amd64 CI) | Not verified (26.04 ships no `kwin_x11`) | `x11` |
 | openbox (X11) | E2E 39/39 | Not available in 26.04 | `x11` |
 | Xfce xfwm4 (X11) | Not verified | E2E 41/41 | `x11` |
 | Hyprland / wlroots | Upstream path, unchanged; not tested on Ubuntu | same | `hyprland` |
@@ -72,7 +78,7 @@ E2E counts differ between rows because the checks are conditional:
 | `install-ubuntu.sh` | Fresh install, reinstall, `--version`, tampered package rejected, root refused | Not run |
 | Tailscale operator step in the installer | Not verified in a VM; HCPC has real Tailscale | Not verified |
 | Release workflow (`ubuntu-packages.yml`) | Not run yet (GitHub Actions) | Not run yet |
-| amd64 packages | CI configuration only; no run recorded | same |
+| amd64 packages | GitHub Actions: build, ctest, lintian, lifecycle 25 passed + 1 skipped (as root in the runner; no user manager) | GitHub Actions: same, in an ubuntu:26.04 container |
 
 ## Known limitations
 

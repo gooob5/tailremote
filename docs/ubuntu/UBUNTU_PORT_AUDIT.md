@@ -104,7 +104,8 @@ The upstream test suites still pass unchanged.
   - Login autostart through GDM; the VM has no GPU for GDM.
   - VA-API on real hardware.
   - Multiple monitors.
-  - amd64 runs; amd64 is built in CI configuration only.
+  - KDE Plasma Wayland on amd64. amd64 is otherwise covered by GitHub
+    Actions: package tests on both releases, and 24.04 GNOME / X11 e2e.
 - **Original install report:** an early run of `tailremote status` on the
   real PC said "tailscale is not running" while Tailscale was up. The root
   cause was not confirmed. The status query now reads stdout only and

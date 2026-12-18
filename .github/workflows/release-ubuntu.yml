@@ -71,6 +71,13 @@ jobs:
           DRAFT: ${{ inputs.draft }}
         run: |
           TAG="v${VERSION}"
+          # Forks inherit the parent's tags: never attach these packages to a
+          # tag that points at other code.
+          if tag_sha="$(git ls-remote --tags origin "refs/tags/${TAG}^{}" "refs/tags/${TAG}" | awk 'NR==1{print $1}')" && [[ -n "$tag_sha" ]]; then
+            git fetch -q --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            [[ "$(git rev-parse "${TAG}^{commit}")" == "$GITHUB_SHA" ]] \
+              || { echo "::error::tag $TAG exists and points at other code; pick a new version"; exit 1; }
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "true" ]] \
               || { echo "::error::refusing to change published release $TAG"; exit 1; }
