@@ -1,5 +1,7 @@
 #include "input/tr_steamdeck.h"
 
+#include "input/tr_vusb_deck.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -91,9 +93,18 @@ void tr_steamdeck_feature_reply(const uint8_t *last_set, size_t last_len,
 
 #ifdef TR_HAVE_UHID
 
-bool tr_steamdeck_available(void) { return access("/dev/uhid", R_OK | W_OK) == 0; }
+bool tr_steamdeck_available(void) {
+    return tr_vusb_available() || access("/dev/uhid", R_OK | W_OK) == 0;
+}
+
+const char *tr_steamdeck_backend(void) {
+    if (tr_vusb_available()) return "usb";
+    if (access("/dev/uhid", R_OK | W_OK) == 0) return "uhid";
+    return "";
+}
 
 struct tr_steamdeck {
+    tr_vusb_deck_t *vusb; /* the USB device, when vhci-hcd is set up; else the uhid fd below */
     int fd;
     pthread_t thread;
     atomic_bool stop;
@@ -120,7 +131,12 @@ static void *deck_thread(void *arg) {
         struct uhid_event reply;
         memset(&reply, 0, sizeof(reply));
         pthread_mutex_lock(&d->mu);
-        if (ev.type == UHID_SET_REPORT) {
+        if (ev.type == UHID_START || ev.type == UHID_OPEN || ev.type == UHID_CLOSE || ev.type == UHID_STOP) {
+            static const char *const names[] = { [UHID_START] = "start", [UHID_STOP] = "stop",
+                                                 [UHID_OPEN] = "open", [UHID_CLOSE] = "close" };
+            fprintf(stderr, "[tailremote] steamdeck: uhid %s (%s)\n", names[ev.type],
+                    ev.type == UHID_OPEN ? "a program opened the controller" : "kernel event");
+        } else if (ev.type == UHID_SET_REPORT) {
             size_t len = ev.u.set_report.size;
             if (len > sizeof(d->last_set)) len = sizeof(d->last_set);
             memcpy(d->last_set, ev.u.set_report.data, len);
@@ -147,6 +163,16 @@ static void *deck_thread(void *arg) {
 
 tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
                                     const uint8_t *serial, size_t serial_len) {
+    tr_vusb_deck_t *v = tr_vusb_create(attrs, attrs_len, serial, serial_len);
+    if (v) {
+        tr_steamdeck_t *vd = calloc(1, sizeof(*vd));
+        if (!vd) { tr_vusb_destroy(v); return NULL; }
+        vd->vusb = v;
+        vd->fd = -1;
+        fprintf(stderr, "[tailremote] steamdeck: virtual USB Steam Deck on vhci-hcd port %d\n", tr_vusb_port(v));
+        return vd;
+    }
+    fprintf(stderr, "[tailremote] steamdeck: no vhci-hcd access, using uhid (no USB interface number)\n");
     tr_steamdeck_t *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
     pthread_mutex_init(&d->mu, NULL);
@@ -190,6 +216,7 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
 
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len) {
     if (!d || !tr_steamdeck_valid_input(report, len)) return;
+    if (d->vusb) { tr_vusb_input(d->vusb, report, len); return; }
     struct uhid_event ev;
     memset(&ev, 0, sizeof(ev));
     ev.type = UHID_INPUT2;
@@ -202,6 +229,18 @@ void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len) {
 
 void tr_steamdeck_destroy(tr_steamdeck_t *d) {
     if (!d) return;
+    if (d->vusb) {
+        tr_vusb_stats_t st;
+        tr_vusb_stats(d->vusb, &st);
+        fprintf(stderr, "[tailremote] steamdeck: stopped; kernel configured it %llu time(s), %llu control request(s), "
+                "%llu command(s) and %llu reply(ies) over feature reports, %llu/%llu reports in/out\n",
+                (unsigned long long)st.configured, (unsigned long long)st.control,
+                (unsigned long long)st.feature_sets, (unsigned long long)st.feature_gets,
+                (unsigned long long)st.reports_in, (unsigned long long)st.reports_out);
+        tr_vusb_destroy(d->vusb);
+        free(d);
+        return;
+    }
     atomic_store(&d->stop, true);
     pthread_join(d->thread, NULL);
     struct uhid_event ev;
@@ -216,6 +255,7 @@ void tr_steamdeck_destroy(tr_steamdeck_t *d) {
 #else
 
 bool tr_steamdeck_available(void) { return false; }
+const char *tr_steamdeck_backend(void) { return ""; }
 tr_steamdeck_t *tr_steamdeck_create(const uint8_t *a, size_t al, const uint8_t *s, size_t sl) {
     (void)a; (void)al; (void)s; (void)sl;
     return NULL;

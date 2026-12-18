@@ -94,6 +94,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
     /* Steam Deck controller passthrough (uhid; experimental). */
     tr_jb_kv_bool(&jb, "steamDeck", tr_steamdeck_available());
+    tr_jb_kv_str(&jb, "steamDeckBackend", tr_steamdeck_backend());
     /* Steam on the host: a viewer can ask for Big Picture (?steam=1). */
     tr_jb_kv_bool(&jb, "steam", tr_steam_available());
     tr_jb_kv_bool(&jb, "steamOnConnect", tr_settings_load_steam_on_connect());

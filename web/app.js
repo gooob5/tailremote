@@ -5,6 +5,7 @@ import { installGameInput } from './game-input.js';
 import { launch } from './launch-params.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
+import { installStatsHook } from './stats-hook.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -687,6 +688,12 @@ function startViewer() {
       : undefined,
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
+    alwaysShow: launch.game,
+  });
+  installStatsHook({
+    getSession: () => current,
+    fetchHost: (id) => api('/api/sessions/' + encodeURIComponent(id) + '/stats'),
+    hud: launch.hud,
   });
   game = installGameInput({
     stage,

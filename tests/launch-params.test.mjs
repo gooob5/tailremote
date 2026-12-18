@@ -4,9 +4,11 @@ import { parseLaunchParams, resolveLaunch, gameMaxSize } from '../web/launch-par
 import { createJitterBufferController } from '../web/codec.js';
 
 test('launch parameters: game mode, steam and resolution', () => {
-  assert.deepEqual(parseLaunchParams(''), { game: false, steam: false, res: null });
+  assert.deepEqual(parseLaunchParams(''), { game: false, steam: false, res: null, hud: false });
+  assert.equal(parseLaunchParams('?hud=1').hud, true);
+  assert.equal(parseLaunchParams('?hud=0').hud, false);
   assert.deepEqual(parseLaunchParams('?mode=game&steam=1&res=deck'),
-    { game: true, steam: true, res: { width: 1280, height: 800 } });
+    { game: true, steam: true, hud: false, res: { width: 1280, height: 800 } });
   assert.equal(parseLaunchParams('?game=1').game, true);
   assert.equal(parseLaunchParams('?mode=GAME').game, true);
   assert.equal(parseLaunchParams('?steam=bigpicture').steam, true);
@@ -28,7 +30,7 @@ test('launch parameters: game mode and res survive a reload, steam does not', ()
   const first = resolveLaunch('?mode=game&steam=1&res=deck', storage);
   assert.equal(first.steam, true);
   const reload = resolveLaunch('', storage); // the viewer rewrites the URL to /display/..
-  assert.deepEqual(reload, { game: true, steam: false, res: { width: 1280, height: 800 } });
+  assert.deepEqual(reload, { game: true, steam: false, hud: false, res: { width: 1280, height: 800 } });
   const plain = resolveLaunch('', { getItem: () => null, setItem() {} });
   assert.equal(plain.game, false);
   // Broken storage never throws.

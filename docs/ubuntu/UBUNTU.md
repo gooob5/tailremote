@@ -327,33 +327,81 @@ end-to-end latency was measured.
 interface only sees an Xbox-style pad: no back buttons, no trackpads, no
 gyro. With passthrough, Chrome on the Deck reads the controller's raw
 reports (WebHID) and the host replays them on a virtual Steam Deck
-controller (Valve 28de:1205), so Steam on the host sees a real Deck
-controller and applies its own Steam Input layouts: the four back buttons,
-both trackpads, gyro and pressure included. Only read-only queries go to
-the real controller; the Deck's own Steam keeps control of it.
+controller (Valve 28de:1205), so Steam on the host sees a Deck controller
+and applies its own Steam Input layouts. Every byte of the 64-byte state
+report crosses unchanged, so the four back buttons (L4, L5, R4, R5), both
+trackpads (touch and click), gyro, pressure, and the Steam and "..." buttons
+are all carried; what Steam on the host does with them is its layout.
 
-- On the host, the user needs write access to `/dev/uhid`, which is
-  root-only on Ubuntu. This one-time rule gives it to the logged-in user
-  (it lets that user's programs create HID devices, as Steam's rules
-  already do for `/dev/uinput`):
+The virtual controller is a real USB device, made through the kernel's
+virtual USB host controller (`vhci-hcd`, with USB/IP framing over a socket
+pair inside the process): three HID interfaces like the hardware (keyboard,
+mouse, and the controller on interface 2), so `hid-steam`, hidraw, udev and
+Steam see what a Deck presents. An earlier version made a bare HID device
+with `/dev/uhid`; Steam never opened it (a uhid device has no USB parent,
+so its interface number is -1). That is still the fallback when `vhci-hcd`
+is not set up.
+
+- **On the host, once** (needs root; sets up the virtual USB host controller
+  for your user and loads it at every boot; `/dev/uhid` access for the
+  fallback too):
 
   ```bash
-  echo 'KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"' | sudo tee /etc/udev/rules.d/60-tailremote-uhid.rules >/dev/null && sudo udevadm control --reload && sudo udevadm trigger --name-match=uhid && sudo modprobe uhid
+  sudo tailremote setup-controller
   ```
 
-  Then log out and back in. `/api/status` reports `steamDeck: true` when
-  it is available.
+  Then `systemctl --user restart tailremote-host.service`. No log-out is
+  needed. `tailremote status` shows `Controller: Steam Deck passthrough
+  ready, via a virtual USB device`; `/api/status` has `steamDeck: true` and
+  `steamDeckBackend: "usb"` (or `"uhid"`). If the kernel has no `vhci-hcd`
+  module (on Ubuntu it is in `linux-modules-extra-$(uname -r)` for some
+  kernels), the command says so and passthrough falls back to uhid.
 - On the Deck, Chrome needs the controller's hidraw device:
 
   ```bash
   flatpak override --user --device=all --filesystem=/run/udev:ro com.google.Chrome
   ```
 
-- In the viewer, press **Deck** (it appears once the Deck's controls have
-  been used) and pick the Steam Deck controller in Chrome's list. Chrome
-  remembers it; later connections reopen it without asking. While it is
-  on, the Xbox-style copy of the Deck's controls is not sent, so games do
-  not see two controllers. Press **Deck** again to stop.
+- In the viewer, press **Deck** and pick the Steam Deck controller in
+  Chrome's list. Chrome remembers it. Once it has been picked, the button
+  appears on its own at the next load and passthrough starts without asking
+  (also when the controller was already connected before the page opened).
+  With a launcher URL (`mode=game`) the button is always shown. While
+  passthrough is on, the Xbox-style copy of the Deck's controls is not
+  sent, so games do not see two controllers. Press **Deck** again to stop.
+- **Lizard mode.** A Deck whose own Steam is not running has its trackpads
+  and buttons emulating a mouse and keys, and may send no state reports at
+  all. If no report arrives within 1.5 seconds of starting, the viewer sends
+  the commands Steam and `hid-steam` use to turn that off (`0x81` clear
+  mappings, `0x87` trackpad modes to none) and sends `0x85` and `0x8e` to
+  turn it back on when passthrough stops. This is the only thing the viewer
+  ever writes to the real controller. It is based on the SDL and Linux
+  sources and has not been tried on a Deck.
+- On the host, what Steam does with the controller is visible with
+  `journalctl --user -u tailremote-host.service | grep steamdeck`: which
+  backend was used, and when the controller stops, how many control
+  requests and Steam commands it saw. A Steam that never talks to it shows
+  `0 command(s)`.
+
+### Stream statistics and stall diagnosis
+
+- In the viewer, `window.__trStats()` resolves to the current numbers
+  (resolution, codec, frame rate, bitrate, jitter, jitter-buffer and decode
+  time, round trip, loss, and what the host reports: capture and encode
+  frame rate, bitrate against target, encoder errors and resets, how long an
+  encoder or send call has been blocked, how long since the last capture
+  frame). `?hud=1` on the viewer URL draws the same on screen once a second.
+- The host writes `stream <encoder> WxH: captured N fps, encoded N fps, N
+  kbit/s ...` to its journal every ten seconds while a viewer is connected,
+  and a line of its own when an encoder or network-send call has not
+  returned for three seconds, when the capture has sent nothing for fifteen
+  seconds (with the PipeWire stream state), and on every PipeWire stream
+  state change.
+- If the capture keeps offering frames and the encoder gives none for six
+  seconds, the host recreates the encoder. A stream that sat at a handful of
+  encoded frames while the screen changed has not been reproduced here
+  (no NVIDIA machine); these lines say which stage stops: capture, encoder
+  or network.
 
 ## Wayland vs X11 at a glance
 

@@ -522,6 +522,12 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     wake_capture_thread(cap);
 }
 
+bool tr_capture_get_stats(tr_capture_t *cap, tr_capture_stats_t *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (!cap || !out || !cap->alt_ops || !cap->alt_ops->get_stats) return false;
+    return cap->alt_ops->get_stats(cap->alt, out);
+}
+
 void tr_capture_destroy(tr_capture_t *cap) {
     if (!cap) {
         return;

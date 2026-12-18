@@ -174,6 +174,16 @@ static void pcap_request_settle(void *impl) {
     pthread_mutex_unlock(&p->mu);
 }
 
+static bool pcap_get_stats(void *impl, tr_capture_stats_t *out) {
+    pcap_t *p = (pcap_t *)impl;
+    bool ok = false;
+    if (!p) return false;
+    pthread_mutex_lock(&p->mu);
+    if (p->video) ok = tr_pw_video_get_stats(p->video, out);
+    pthread_mutex_unlock(&p->mu);
+    return ok;
+}
+
 static void pcap_destroy(void *impl) {
     pcap_t *p = (pcap_t *)impl;
     if (!p) return;
@@ -190,6 +200,7 @@ static const tr_capture_alt_ops_t k_portal_capture = {
     .stop = pcap_stop,
     .set_show_cursor = pcap_set_show_cursor,
     .request_settle = pcap_request_settle,
+    .get_stats = pcap_get_stats,
     .destroy = pcap_destroy,
 };
 

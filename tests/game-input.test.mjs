@@ -89,7 +89,7 @@ test('padState maps the standard layout with a small dead zone', () => {
   assert.equal(many.buttons & ~0x1ffff, 0);
 });
 
-import { installSteamDeck, featureBytes, isDeckReport, isDeckPad } from '../web/steamdeck-hid.js';
+import { installSteamDeck, featureBytes, isDeckReport, isDeckPad, hasMotion, LIZARD_OFF, LIZARD_ON, LIZARD_WATCHDOG } from '../web/steamdeck-hid.js';
 
 function fakeDeck() {
   const listeners = {};
@@ -149,6 +149,131 @@ test('Steam Deck: a granted controller is opened, announced, and its raw reports
   // A new host session gets the announcement again.
   await deck.refresh();
   assert.equal(out.filter((e) => e.type === 'steamdeck-hello').length, 2);
+});
+
+function timedWin(granted) {
+  const timers = [];
+  return Object.assign(fakeWin(granted), {
+    timers,
+    setTimeout(fn) { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+  });
+}
+const tick = () => new Promise((r) => setImmediate(r));
+const mkButton = () => ({ hidden: true, setAttribute(k, v) { this[k] = v; }, addEventListener() {} });
+
+test('Steam Deck: a controller granted before the page loaded shows the button and starts on its own', async () => {
+  const dev = fakeDeck();
+  const out = [];
+  const button = mkButton();
+  // No refresh() call, no gamepadconnected event: the load itself finds it.
+  const deck = installSteamDeck({ button, send: (e) => out.push(e), getHost: () => ({ steamDeck: true }), win: timedWin([dev]) });
+  await tick();
+  await tick();
+  assert.equal(deck.isActive(), true);
+  assert.equal(button.hidden, false);
+  assert.ok(out.some((e) => e.type === 'steamdeck-hello'));
+});
+
+test('Steam Deck: granted but the host cannot take it: button stays hidden, nothing opened', async () => {
+  const dev = fakeDeck();
+  const button = mkButton();
+  installSteamDeck({ button, send: () => {}, getHost: () => ({}), win: timedWin([dev]) });
+  await tick();
+  assert.equal(button.hidden, true);
+  assert.equal(dev.opened, false);
+});
+
+test('Steam Deck: launcher opens (alwaysShow) show the button before any grant', async () => {
+  const button = mkButton();
+  const win = timedWin([]);
+  win.navigator.getGamepads = () => [];
+  installSteamDeck({ button, alwaysShow: true, send: () => {}, getHost: () => ({ steamDeck: true }), win });
+  await tick();
+  assert.equal(button.hidden, false);
+  assert.equal(button['aria-pressed'], 'false');
+});
+
+test('Steam Deck: a silent controller gets lizard mode switched off, and back on at stop', async () => {
+  const dev = fakeDeck();
+  const win = timedWin([dev]);
+  let host = { steamDeck: true };
+  const deck = installSteamDeck({ button: mkButton(), send: () => {}, getHost: () => host, win });
+  await tick();
+  await tick();
+  assert.equal(deck.isActive(), true);
+  const before = dev.sent.length;
+  await win.timers.at(-1)(); // 1.5 s of silence
+  const cmds = dev.sent.slice(before).map(([, d]) => d);
+  assert.deepEqual(cmds.map((d) => d.slice(0, LIZARD_OFF[0].length)[0]), [0x81, 0x87]);
+  assert.deepEqual(cmds[1].slice(0, LIZARD_OFF[1].length), LIZARD_OFF[1]);
+  assert.equal(deck.lizardOff(), true);
+  // The host goes away: the passthrough stops and the Deck gets its mouse and keys back.
+  host = {};
+  await deck.refresh();
+  await tick();
+  const after = dev.sent.slice(before + 2).map(([, d]) => d[0]);
+  assert.deepEqual(after, LIZARD_ON.map((c) => c[0]));
+  assert.equal(dev.opened, false);
+});
+
+test('Steam Deck: a controller that already streams is left alone', async () => {
+  const dev = fakeDeck();
+  const win = timedWin([dev]);
+  const deck = installSteamDeck({ button: mkButton(), send: () => {}, getHost: () => ({ steamDeck: true }), win });
+  await tick();
+  await tick();
+  const moving = [0x01, 0x00, 0x09, 0x40, ...Array(60).fill(0)];
+  moving[28] = 0x00; moving[29] = 0x40; // accel Z at rest: gravity
+  dev.emit(moving);
+  const before = dev.sent.length;
+  await win.timers.at(-1)();
+  assert.equal(dev.sent.length, before);
+  assert.equal(deck.lizardOff(), false);
+});
+
+test('Steam Deck: reports with gyro and accel all zero count as lizard mode, and the watchdog is fed', async () => {
+  const dev = fakeDeck();
+  const win = timedWin([dev]);
+  let feed;
+  win.setInterval = (fn, ms) => { feed = { fn, ms }; return 7; };
+  win.clearInterval = () => { feed = null; };
+  let host = { steamDeck: true };
+  const deck = installSteamDeck({ button: mkButton(), send: () => true, getHost: () => host, win });
+  await tick();
+  await tick();
+  dev.emit([0x01, 0x00, 0x09, 0x40, ...Array(60).fill(0)]);
+  assert.equal(hasMotion(new Uint8Array(64)), false);
+  const before = dev.sent.length;
+  await win.timers.at(-1)();
+  assert.equal(deck.lizardOff(), true);
+  assert.deepEqual(dev.sent.slice(before).map(([, d]) => d.slice(0, 17)), LIZARD_OFF.map((c) => [...c, ...Array(17 - c.length).fill(0)]));
+  assert.equal(feed.ms, 1000);
+  const b2 = dev.sent.length;
+  await feed.fn();
+  assert.deepEqual(dev.sent.slice(b2).map(([, d]) => d[0]), LIZARD_WATCHDOG.map((c) => c[0]));
+  host = {};
+  await deck.refresh();
+  assert.equal(feed, null);
+});
+
+test('Steam Deck: the hello is retried until the data channel takes it, and again for a new session', async () => {
+  const dev = fakeDeck();
+  const win = timedWin([dev]);
+  const sent = [];
+  let open = false;
+  const deck = installSteamDeck({ button: mkButton(), send: (e) => { if (!open) return false; sent.push(e); return true; },
+    getHost: () => ({ steamDeck: true }), win });
+  await tick();
+  await tick();
+  assert.equal(deck.isActive(), true);
+  assert.equal(sent.length, 0); // channel not open: nothing delivered yet
+  const retry = win.timers.filter((f) => f.name === 'announce').at(-1);
+  open = true;
+  retry();
+  assert.equal(sent.filter((e) => e.type === 'steamdeck-hello').length, 1);
+  await deck.refresh(); // reconnect
+  assert.equal(sent.filter((e) => e.type === 'steamdeck-hello').length, 2);
 });
 
 test('Steam Deck: nothing happens on hosts without steamDeck', async () => {

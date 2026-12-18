@@ -21,15 +21,27 @@ def ioc(nr, size):
     return (3 << 30) | (size << 16) | (ord("H") << 8) | nr
 
 
+def iface_of(d):
+    """USB interface number of a hidraw node, or -1 (uhid: no USB parent)."""
+    try:
+        return int(open(os.path.join(d, "device", "..", "bInterfaceNumber")).read().strip(), 16)
+    except (OSError, ValueError):
+        return -1
+
+
 def find_node():
-    for d in glob.glob("/sys/class/hidraw/hidraw*"):
+    """The controller node: interface 2 of the USB device, or the only uhid node."""
+    best = None
+    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         try:
             uevent = open(os.path.join(d, "device", "uevent")).read()
         except OSError:
             continue
         if "HID_ID=0003:000028DE:00001205" in uevent:
-            return "/dev/" + os.path.basename(d), uevent
-    return None, None
+            n = iface_of(d)
+            if n in (2, -1):
+                best = ("/dev/" + os.path.basename(d), uevent, n)
+    return best if best else (None, None, -1)
 
 
 def feature(fd, cmd):
@@ -41,8 +53,8 @@ def feature(fd, cmd):
     return bytes(out[1:]).hex()
 
 
-node, uevent = find_node()
-res = {"node": node}
+node, uevent, iface = find_node()
+res = {"node": node, "iface": iface}
 if node:
     res["name"] = next((l.split("=", 1)[1] for l in uevent.splitlines() if l.startswith("HID_NAME=")), "")
     fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)

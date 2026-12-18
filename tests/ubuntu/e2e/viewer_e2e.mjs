@@ -356,7 +356,7 @@ if (status?.gamepads) {
   console.log('# gamepads not offered (no writable /dev/uinput)');
 }
 
-// ---- 2a-deck. Steam Deck passthrough: raw controller reports -> virtual Deck (uhid) ----
+// ---- 2a-deck. Steam Deck passthrough: raw controller reports -> virtual Deck (USB device, or uhid) ----
 if (status?.steamDeck && process.env.TR_HIDRAW_PROBE_CMD) {
   const dcSend = (payload, label = 'input') => page.evaluate(({ payload, label }) => {
     const dc = window.__trDcs.find((d) => d.label === label && d.readyState === 'open') ||
@@ -386,11 +386,32 @@ if (status?.steamDeck && process.env.TR_HIDRAW_PROBE_CMD) {
   try { probe = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch (e) { probe = { error: String(e) }; }
   check(probe.node && /Steam Deck/.test(probe.name || ''), 'virtual Steam Deck controller appears (28de:1205)',
     `${probe.node} ${probe.name || probe.error || ''}`);
+  if (process.env.TR_EXPECT_USB_DECK) {
+    check(status.steamDeckBackend === 'usb', 'host offers the virtual USB Deck', status.steamDeckBackend);
+    check(probe.iface === 2, 'the controller is USB interface 2, as on a real Deck', String(probe.iface));
+  } else {
+    console.log(`# virtual USB Deck not available here; backend ${status.steamDeckBackend}, interface ${probe.iface}`);
+  }
   check(probe.attrs === hex(attrs), "attribute query answered with the real controller's reply", probe.attrs?.slice(0, 20));
   check(probe.serial === hex(serial), 'serial query answered', probe.serial?.slice(0, 30));
   check(probe.settings?.startsWith('8703090000'), 'settings command acknowledged', probe.settings?.slice(0, 12));
   check((probe.reports || []).some((r) => r === hex(report)), 'raw Deck reports arrive unchanged',
     `${(probe.reports || []).length} reports`);
+  // Every byte of a state report (pads, gyro, back buttons, Steam and ... buttons) crosses unchanged.
+  const full = Array.from({ length: 64 }, (_, i) => (0xa0 ^ (i * 7)) & 0xff);
+  full[0] = 0x01; full[1] = 0x00; full[2] = 0x09;
+  const fullFile = `${os.tmpdir()}/tr-deck-probe-full.json`;
+  execSync(`${process.env.TR_HIDRAW_PROBE_CMD} 2.5 >${fullFile} 2>&1 &`);
+  await sleep(1000);
+  for (let i = 0; i < 4; i++) {
+    await dcSend([0x43, ...full], 'mouse');
+    await sleep(100);
+  }
+  await sleep(2000);
+  let probe2 = {};
+  try { probe2 = JSON.parse(fs.readFileSync(fullFile, 'utf8')); } catch (e) { probe2 = { error: String(e) }; }
+  check((probe2.reports || []).some((r) => r === hex(full)), 'a report with every byte distinct arrives unchanged',
+    `${(probe2.reports || []).length} reports`);
   await dcSend(JSON.stringify({ type: 'steamdeck-off' }));
   await sleep(500);
   const gone = !execSync('cat /sys/class/hidraw/*/device/uevent 2>/dev/null || true').toString().includes('000028DE:00001205');
@@ -656,7 +677,7 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
     JSON.stringify([status0.steam, status0.steamOnConnect]));
 
   // A launcher URL: game mode, Deck-sized, Big Picture.
-  const g = await openViewer('?mode=game&steam=1&res=deck', { width: 1920, height: 1080 });
+  const g = await openViewer('?mode=game&steam=1&res=deck&hud=1', { width: 1920, height: 1080 });
   check(g.vs, 'game mode viewer streams');
   const offer = g.offers[0] || {};
   check(offer.lowLatency === true && offer.launchSteam === true && offer.audio === true,
@@ -667,6 +688,25 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
   check(steamLines()[0] === 'steam://open/bigpicture', 'Steam got steam://open/bigpicture', steamLines()[0]);
   const gv = g.vs || {};
   check(gv.w <= 1280 && gv.h <= 800 && gv.w > 0, 'stream is no larger than 1280x800', `${gv.w}x${gv.h}`);
+
+  // Stream statistics: window.__trStats() and the on-screen HUD (?hud=1).
+  await g.pg.evaluate(() => window.__trStats());
+  await sleep(2500);
+  const st = await g.pg.evaluate(() => window.__trStats());
+  // A still desktop sends almost no frames, so the rates are only required to be numbers here.
+  check(st && Number.isFinite(st.fps) && Number.isFinite(st.bitrateKbps) && st.width > 0, '__trStats(): viewer frame rate, bitrate and size',
+    JSON.stringify([st?.fps, st?.bitrateKbps, st?.width]));
+  check(st?.codec && Number.isFinite(st.jitterMs) && Number.isFinite(st.rttMs), '__trStats(): codec, jitter and round trip',
+    JSON.stringify([st?.codec, st?.jitterMs, st?.rttMs]));
+  check(st?.host && st.host.encoder && st.host.targetKbps > 0 && st.host.framesEncoded > 0,
+    '__trStats(): host encoder, target bitrate and frames', JSON.stringify(st?.host).slice(0, 200));
+  check(st?.host && st.host.captureFps !== null && st.host.encodedFps !== null && st.host.encodeBlockedMs === 0,
+    '__trStats(): host capture and encode rates, encoder not blocked');
+  const hud = await g.pg.evaluate(() => document.getElementById('trHud')?.textContent || '');
+  check(/fps/.test(hud) && /host /.test(hud), 'hud=1 prints the statistics on screen', hud.split('\n')[0]);
+  const hostLog = process.env.TR_HOSTLOG && fs.existsSync(process.env.TR_HOSTLOG) ? fs.readFileSync(process.env.TR_HOSTLOG, 'utf8') : '';
+  check(await waitFor(async () => /\[tailremote\] stream \S+ \d+x\d+: captured [\d.]+ fps, encoded [\d.]+ fps, [\d]+ kbit\/s/.test(
+    fs.readFileSync(process.env.TR_HOSTLOG, 'utf8')), 12000, 500), 'host logs encoder fps and bitrate', hostLog.split('\n').filter((l) => l.includes('stream ')).slice(-1)[0]);
 
   // A second viewer does not open it again.
   await sleep(1500); // past the (test) launch gap

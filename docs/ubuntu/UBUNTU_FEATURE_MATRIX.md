@@ -60,8 +60,10 @@ E2E counts differ between rows because the checks are conditional:
 | Game input: raw relative mouse, position-free buttons | E2E (host side, WebRTC frames) | E2E in CI (same Mutter path) | Not run (portal NotifyPointerMotion; manual job) | E2E (KWin X11, XTest) |
 | Gamepads as Xbox 360 pads (uinput) | E2E (evdev device, A button, left stick, removal) | E2E in CI | Same code, not run | E2E (device appears and is removed) |
 | Launcher URLs (`mode=game`, `steam=1`, `res=`, `return=`), Steam Big Picture launch, Exit button and Select + Start chord | E2E with a stand-in `steam` (arguments, first viewer only, host option), fake controller; real Steam not run | E2E (24.04, same checks) | Same code | E2E (24.04 KWin X11, same checks) |
-| Steam Deck controller passthrough (uhid 28de:1205) | E2E host side: hidraw client sees the device, attribute/serial/settings replies, raw reports byte for byte, removal | Same code | Same code | E2E (24.04, same checks) |
-| Steam Deck passthrough, viewer (WebHID) and Steam recognising the device | Unit tests with a fake device only; not run on a Deck or with Steam (no hardware here) | | | |
+| Steam Deck controller passthrough, virtual USB device (28de:1205 on vhci-hcd, interface 2) and uhid fallback | E2E host side: hidraw client sees the device on USB interface 2, attribute/serial/settings replies, raw reports (also a report with every byte distinct) byte for byte, removal; unit tests of the USB/IP device against a fake kernel; the real kernel enumerates it and `hid-steam` binds (hidapi lists interfaces 0, 1, 2) | Same code | Same code | E2E (24.04, same checks, where the kernel has vhci-hcd) |
+| Steam Deck passthrough, viewer (WebHID): start on load, lizard-mode commands | Unit tests with a fake device only; not run on a Deck | | | |
+| Steam on the host listing the virtual controller as a Steam Deck, Steam Input layouts | Not tested: no x86 Steam, no NVIDIA/HCPC here | | | |
+| Stream statistics (`__trStats`, `?hud=1`), host stream log, encoder watchdog | E2E: the numbers and HUD in a real stream, host log lines; unit tests of the stall decision. Encoder recreation and the 5-frame stall were not reproduced | Same code | Same code | E2E (24.04) |
 | Viewer game mode (Game button, pointer lock, keyboard lock) | Button offered (E2E); lock path unit-tested only: headless Chromium does not grant pointer lock | Same | Same | Same |
 | Reconnect after browser reload | E2E | E2E | E2E | E2E |
 | Recover after host restart | E2E | E2E | E2E | E2E |
