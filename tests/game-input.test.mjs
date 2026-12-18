@@ -309,3 +309,23 @@ test('Steam Deck helpers', () => {
   assert.equal(featureBytes(new DataView(withId.buffer))[0], 0x83);
   assert.equal(featureBytes(new DataView(withId.buffer)).length, 64);
 });
+
+test('Steam Deck: no passthrough while Steam is not running on the host (the Deck stays a mouse); it starts once Steam is up', async () => {
+  const dev = fakeDeck();
+  const win = timedWin([dev]);
+  let host = { steamDeck: true, steamRunning: false };
+  let ticker;
+  win.setInterval = (fn) => { ticker = fn; return 1; };
+  let refreshed = 0;
+  const deck = installSteamDeck({ button: mkButton(), alwaysShow: true, send: () => true, getHost: () => host, win,
+    refreshHost: async () => { refreshed++; host = { steamDeck: true, steamRunning: true }; } });
+  await tick();
+  await tick();
+  assert.equal(deck.isActive(), false);
+  assert.equal(dev.opened, false);
+  await ticker(); // the poll refreshes the host status, sees Steam, starts
+  await tick();
+  await tick();
+  assert.equal(refreshed, 1);
+  assert.equal(deck.isActive(), true);
+});

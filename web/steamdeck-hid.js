@@ -53,7 +53,13 @@ const hasVendorCollection = (device) =>
   device.vendorId === DECK.vendorId && device.productId === DECK.productId &&
   (device.collections || []).some((c) => c.usagePage === DECK.usagePage);
 
-export function installSteamDeck({ button, send, getHost, onButtons, alwaysShow = false, win = window }) {
+// Passthrough only makes sense when Steam on the host will read the virtual
+// controller. Without a running Steam the Deck stays an ordinary pointer
+// device: Chrome gets its trackpads as mouse and scroll wheel, and the host
+// gets the usual Xbox-style gamepad. Hosts that do not report it are assumed ready.
+const hostCanTake = (host) => Boolean(host?.steamDeck) && host.steamRunning !== false;
+
+export function installSteamDeck({ button, send, getHost, onButtons, alwaysShow = false, refreshHost, win = window }) {
   const hid = win.navigator.hid;
   let device = null;
   let hello = null;
@@ -218,7 +224,15 @@ export function installSteamDeck({ button, send, getHost, onButtons, alwaysShow 
       };
       win.document.addEventListener('pointerdown', ask, true);
     }
-    if (win.setInterval) win.setInterval(() => { if (!device) ensure(); }, 3000);
+    if (win.setInterval) {
+      win.setInterval(async () => {
+        if (device) return;
+        // Big Picture was just launched by the host: wait for Steam to be up.
+        const host = getHost();
+        if (granted && host?.steamDeck && host.steamRunning === false) await refreshHost?.();
+        ensure();
+      }, 3000);
+    }
   }
 
   // Granted device present -> show the button, and start when the host can take it.
@@ -229,7 +243,7 @@ export function installSteamDeck({ button, send, getHost, onButtons, alwaysShow 
       const dev = list.find(hasVendorCollection);
       granted = Boolean(dev);
       sync();
-      if (dev && !device && getHost()?.steamDeck) await start(dev);
+      if (dev && !device && hostCanTake(getHost())) await start(dev);
     } catch {
       // WebHID refused: the button still asks.
     }

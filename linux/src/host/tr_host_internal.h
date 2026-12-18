@@ -75,11 +75,14 @@ typedef struct tr_session {
     atomic_uint_fast64_t send_since_ms;   /* start of the network send in progress, 0 if none */
     atomic_uint_fast64_t encoder_resets;  /* encoders recreated by the watchdog */
     atomic_uint_fast64_t last_cap_ms;     /* when the capture last offered a frame */
+    atomic_uint_fast64_t last_idr_ms;     /* when a keyframe last went to the encoder */
+    atomic_uint_fast64_t sender_drops;    /* packets the sender dropped as stale (tailrtc slab drops) */
     atomic_bool enc_reset;                /* watchdog: drop the encoder, the next frame makes a new one */
     atomic_bool watch_stop;
     pthread_t watch_thread;
     bool watch_started;                   /* guarded by media_mu */
     atomic_uint_fast64_t disconnected_ms;
+    bool game_session; /* this viewer started Steam Big Picture: its leaving closes the game and the virtual display at once */
     uint64_t created_ms;
     double total_encode_sec;
     uint32_t frame_width;
@@ -105,6 +108,7 @@ struct tr_host {
     bool dynamic_headless;
     uint64_t idle_since_ms;
     uint64_t vdisp_lease_until_ms;
+    bool vdisp_fast_cleanup; /* guarded by mu: remove the virtual display without the usual wait */
     bool serve_started;
     bool serve_owned;
 
@@ -180,6 +184,7 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
 void tr_host_teardown_session_resources(tr_session_t *s);
+void tr_host_game_session_left(tr_host_t *host, bool game_session);
 
 /* tr_host_offer.c */
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,

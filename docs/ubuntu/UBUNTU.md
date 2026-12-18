@@ -296,7 +296,7 @@ for example
 
 | Parameter | Effect |
 | --- | --- |
-| `mode=game` (or `game=1`) | Game streaming: audio on, no data saver, highest frame rate, the browser's jitter buffer held at 0-30 ms, encoder start rate 25 Mbit/s (it adapts from there), and the first click captures mouse and keyboard as if Game was pressed. The stream is limited to the device's screen size. |
+| `mode=game` (or `game=1`) | Game streaming: audio on, no data saver, highest frame rate, the browser's jitter buffer held at 0-30 ms, encoder start rate 12 Mbit/s (it adapts from there), and the first click captures mouse and keyboard as if Game was pressed. The stream is limited to the device's screen size. |
 | `res=deck`, `res=WxH`, `res=native` | Largest stream size: 1280x800, an explicit size, or this device's screen (the default in game mode). With the automatic virtual display on, the host renders at that size natively; otherwise the host monitor is scaled down to fit. |
 | `steam=1` | Open Steam Big Picture on the host (`steam steam://open/bigpicture`; native, Snap or Flatpak Steam). Only for the first viewer to connect, and at most once a minute, so a reload never pulls a running game back to the menu. |
 | `return=<URL>` | Where the Exit button goes. Only `http` and `https` URLs are followed. |
@@ -314,6 +314,25 @@ no pointer to reach the bar: hold **Select + Start** (View + Menu on a Steam
 Deck) on the controller for about 1.2 seconds. That works from the
 browser's gamepad list and from the Steam Deck passthrough; it is only
 active when the page was opened with `mode=game` or `return=`.
+
+**A Steam Deck viewer** (`steam=1`, `res=deck`, or a 1280x800 touchscreen)
+gets its own screen without any setting: the host makes a virtual display of
+exactly 1280x800 (no scaling, no bars), turns its real monitors off
+(GNOME on Wayland; the layout is saved and restored exactly), and the
+Deck's touchscreen acts where it touches rather than as a trackpad. Other
+viewers do not get this unless the automatic virtual display is on. The
+Deck's own trackpads work as pointer and scroll while Steam is not running
+on the host (the controller stays in its normal mode and Chrome sees a
+mouse); once Steam runs there, the passthrough starts and Steam Input takes
+the trackpads (`/api/status` reports `steamRunning`).
+
+**When the Deck leaves** (Exit, the chord, or a dropped connection of about
+two seconds) and no one else is connected, the host asks every game process
+Steam started to end, closes Big Picture (`steam steam://close/bigpicture`),
+removes the virtual display and puts the monitors back at once, as
+Moonlight does. This is only done for a viewer that opened Big Picture, never
+while the host itself shuts down (an update does not kill a game), and a
+game that ignores the polite request is left running.
 
 What is not covered: Steam, Chrome's behaviour in a Steam kiosk shortcut and
 the Deck's own controller are untested here (no Deck, no x86 Steam). The
@@ -397,6 +416,13 @@ is not set up.
   returned for three seconds, when the capture has sent nothing for fifteen
   seconds (with the PipeWire stream state), and on every PipeWire stream
   state change.
+- Frame rate falling after half a minute: the sender drops a packet that
+  waited too long and then needs a whole new keyframe, which is bigger and
+  causes the next drops. The host now starts at 12 Mbit/s (a higher start
+  overran slow paths), waits at least one second between keyframes it is
+  asked for, and counts the dropped packets (`senderDrops` in the stats,
+  "sender dropped N packets" in the journal line). This is a fix from
+  reading the code, not from reproducing the drop here.
 - If the capture keeps offering frames and the encoder gives none for six
   seconds, the host recreates the encoder. A stream that sat at a handful of
   encoded frames while the screen changed has not been reproduced here

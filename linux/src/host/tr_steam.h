@@ -34,6 +34,11 @@ tr_steam_kind_t tr_steam_detect_in(const char *path_env, const char *home, const
 tr_steam_kind_t tr_steam_detect(char *exe_out, size_t cap);
 bool tr_steam_available(void);
 
+/* A Steam client process (comm "steam") is running, looking in proc_dir
+ * (normally /proc). Steam then owns controller input on the host. */
+bool tr_steam_running_in(const char *proc_dir);
+bool tr_steam_running(void);
+
 /* Build the command: argv[0] = exe. Returns the argument count, 0 if none. */
 int tr_steam_command(tr_steam_kind_t kind, const char *exe, const char *argv_out[6]);
 
@@ -45,6 +50,15 @@ bool tr_steam_gap_ok(uint64_t last_ms, uint64_t now_ms, uint64_t min_gap_ms);
  * missing or a launch happened in the last 60 s (a viewer that reloads must
  * not pull a running game back to the Big Picture menu). */
 bool tr_steam_launch_bigpicture(void);
+
+/* Close what a streaming session started, as Moonlight does when you quit:
+ * ask every game process Steam started (environment SteamGameId, same user)
+ * to end, then close Big Picture. Looks in proc_dir for the processes.
+ * Returns how many game processes were signalled; their pids go in pids_out
+ * (up to max). tr_steam_close_session() is the real one: the same, on /proc,
+ * and it also sends steam://close/bigpicture. */
+int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max);
+int tr_steam_close_session(void);
 
 #ifdef __cplusplus
 }

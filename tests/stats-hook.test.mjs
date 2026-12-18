@@ -16,7 +16,7 @@ function report(t, over = {}) {
 }
 
 test('summarizeStats: first call has no rates, second has bitrate, fps, decode, buffer and loss', () => {
-  const a = summarizeStats(report(1000), null);
+  const a = summarizeStats(report(1000), null, 1000);
   assert.equal(a.stats.bitrateKbps, null);
   assert.equal(a.stats.codec, 'H264');
   assert.equal(a.stats.rttMs, 12);
@@ -25,7 +25,7 @@ test('summarizeStats: first call has no rates, second has bitrate, fps, decode, 
   const b = summarizeStats(report(2000, {
     bytesReceived: 250000, framesDecoded: 120, totalDecodeTime: 0.6, jitterBufferDelay: 1.2, jitterBufferEmittedCount: 120,
     packetsReceived: 190, packetsLost: 10,
-  }), a.next);
+  }), a.next, 2000);
   assert.equal(b.stats.bitrateKbps, 2000);
   assert.equal(b.stats.fps, 120);
   assert.equal(b.stats.decodeMs, 5);
@@ -54,7 +54,7 @@ test('summarizeHost: encoded fps, capture fps and bitrate from two samples', () 
 
 test('hudText shows the numbers and warns about a stalled host', () => {
   assert.equal(hudText(null), 'no video stream');
-  const { stats } = summarizeStats(report(1000), null);
+  const { stats } = summarizeStats(report(1000), null, 1000);
   stats.host = { encoder: 'nvenc', width: 1280, height: 800, encodedFps: 0, captureFps: 60, bitrateKbps: 0, targetKbps: 25000,
     encodeBlockedMs: 0, sendBlockedMs: 5000, encoderResets: 1, msSinceCaptureFrame: 20000, encoderErrors: 0 };
   const text = hudText(stats);

@@ -2,6 +2,7 @@
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
 #include "transfer_pacer.h"
+#include "host/tr_steam.h"
 #include "host/tr_stream_watch.h"
 
 #include <time.h>
@@ -52,6 +53,8 @@ static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
     s->total_encode_sec += pkt->encode_ms / 1000.0;
 }
 
+#define TR_MIN_IDR_GAP_MS 1000u
+
 static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !frame || frame->width == 0 || frame->height == 0) return;
@@ -77,6 +80,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
                         &s->capture_limits, s->max_capture_width, s->max_capture_height,
                         &enc_w, &enc_h);
 
+    bool fresh_encoder = false;
     if (!s->enc || s->frame_width != enc_w || s->frame_height != enc_h || s->enc_fps != cur_fps) {
         if (s->enc) {
             tr_encoder_destroy(s->enc);
@@ -93,6 +97,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         ecfg.h264_profile_iop = 0;
 
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
+        fresh_encoder = true;
         if (!s->enc) {
             snprintf(s->last_error, sizeof(s->last_error), "Hardware encoder initialization failed");
             pthread_mutex_unlock(&s->media_mu);
@@ -106,7 +111,19 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         atomic_store(&s->force_idr, true);
     }
 
-    bool idr = atomic_exchange(&s->force_idr, false);
+    /* Keyframes are several times the size of a frame. When the sender drops
+     * late packets it asks for one, and sending that one late as well makes
+     * the next drop: a spiral that ends at a few frames a second. Defer a
+     * requested keyframe until a second after the last one (the request stays
+     * pending); a new encoder always starts with one. */
+    bool idr = atomic_load(&s->force_idr);
+    const uint64_t t_now = tr_host_now_ms();
+    if (idr && !fresh_encoder && t_now - atomic_load(&s->last_idr_ms) < TR_MIN_IDR_GAP_MS) {
+        idr = false;
+    } else if (idr) {
+        atomic_store(&s->force_idr, false);
+        atomic_store(&s->last_idr_ms, t_now);
+    }
     atomic_store(&s->encode_since_ms, tr_host_now_ms());
     int enc_rc = tr_encoder_encode(s->enc, frame, idr);
     atomic_store(&s->encode_since_ms, 0);
@@ -162,6 +179,12 @@ static void *watch_main(void *arg) {
         const uint64_t now = tr_host_now_ms();
         const uint64_t cap = atomic_load(&s->cap_frames), enc = atomic_load(&s->frames_encoded);
         const uint64_t bytes = atomic_load(&s->bytes_encoded);
+        {
+            tailrtc_stats_t rs;
+            memset(&rs, 0, sizeof(rs));
+            if (s->rtc) tailrtc_get_stats(s->rtc, &rs);
+            atomic_store(&s->sender_drops, rs.slab_drops);
+        }
         const uint64_t enc_since = atomic_load(&s->encode_since_ms), send_since = atomic_load(&s->send_since_ms);
 
         if (enc_since && now - enc_since > 3000) {
@@ -212,12 +235,13 @@ static void *watch_main(void *arg) {
             const double enc_sec = s->total_encode_sec;
             const uint64_t denc = enc - enc_log;
             fprintf(stderr, "[tailremote] stream %s %ux%u: captured %.1f fps, encoded %.1f fps, %.0f kbit/s (target %u), "
-                            "encode %.1f ms/frame, errors %llu, encoder resets %llu, offered while not connected %llu\n",
+                            "encode %.1f ms/frame, errors %llu, encoder resets %llu, offered while not connected %llu, "
+                            "sender dropped %llu packets\n",
                     s->backend, s->frame_width, s->frame_height, (double)(cap - cap_log) / dt, (double)denc / dt,
                     (double)(bytes - bytes_log) * 8.0 / 1000.0 / dt, s->target_bitrate_bps,
                     denc ? (enc_sec - enc_sec_log) * 1000.0 / (double)denc : 0.0,
                     (unsigned long long)atomic_load(&s->enc_errors), (unsigned long long)atomic_load(&s->encoder_resets),
-                    (unsigned long long)atomic_load(&s->cap_dropped));
+                    (unsigned long long)atomic_load(&s->cap_dropped), (unsigned long long)atomic_load(&s->sender_drops));
             t_log = now; cap_log = cap; enc_log = enc; bytes_log = bytes; enc_sec_log = enc_sec;
         }
     }
@@ -521,6 +545,30 @@ void tr_host_start_audio(tr_session_t *s) {
     if (s->audio) tr_audio_start(s->audio);
 }
 
+/* The last viewer of a Steam Big Picture session is gone: close the game and
+ * Big Picture, and take the virtual display away at once so the monitors come
+ * back, like Moonlight does on quit. Skipped while the host itself stops (an
+ * update must not kill a game) and while another viewer is still connected. */
+void tr_host_game_session_left(tr_host_t *host, bool game_session) {
+    if (!host || !game_session) return;
+    bool others = false, stopping = false, wake = false;
+    pthread_mutex_lock(&host->mu);
+    stopping = host->stopping;
+    others = host->pending_offers > 0;
+    for (int i = 0; !others && i < TR_MAX_SESSIONS; ++i) {
+        if (host->sessions[i]) others = true;
+    }
+    if (!stopping && !others) {
+        host->vdisp_fast_cleanup = true;
+        host->vdisp_lease_until_ms = 0;
+        wake = tr_host_update_idle_state_locked(host);
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (stopping || others) return;
+    (void)tr_steam_close_session();
+    if (wake) tr_host_wake_reaper(host);
+}
+
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
     atomic_store(&s->tearing_down, true);
@@ -567,5 +615,6 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
     }
     pthread_mutex_unlock(&s->media_mu);
     pthread_mutex_destroy(&s->media_mu);
+    tr_host_game_session_left(s->host, s->game_session);
     free(s);
 }

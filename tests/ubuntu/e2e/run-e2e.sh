@@ -139,10 +139,14 @@ if [[ "${TR_GRANT_UINPUT:-}" == 1 ]] && sudo -n true 2>/dev/null; then
   export TR_EVDEV_READ_CMD="sudo -n python3 $HERE/evdev_read.py"
   # Steam Deck passthrough: /dev/uhid, and a hidraw client playing Steam.
   # The real setup command: vhci-hcd (a virtual USB Steam Deck) and /dev/uhid.
-  if sudo -n "$BIN" setup-controller --user "$(id -un)" >/dev/null 2>&1; then
+  # The virtual USB device needs the kernel's USB HID driver to make a hidraw node (CI kernels
+  # may not ship it); without it the uhid fallback is what gets tested.
+  if sudo -n "$BIN" setup-controller --user "$(id -un)" >/dev/null 2>&1 && sudo -n modprobe usbhid 2>/dev/null &&
+     [[ -d /sys/bus/usb/drivers/usbhid ]]; then
     export TR_EXPECT_USB_DECK=1
   else
-    echo "# setup-controller failed (no vhci-hcd module?): the uhid fallback is tested instead"
+    export TAILREMOTE_DECK_BACKEND=uhid
+    echo "# no vhci-hcd or usbhid on this kernel: the uhid fallback is tested instead"
   fi
   sudo -n modprobe uhid 2>/dev/null || true
   sudo -n setfacl -m "u:$(id -un):rw" /dev/uhid 2>/dev/null || true

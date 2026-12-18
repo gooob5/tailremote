@@ -94,11 +94,14 @@ void tr_steamdeck_feature_reply(const uint8_t *last_set, size_t last_len,
 #ifdef TR_HAVE_UHID
 
 bool tr_steamdeck_available(void) {
-    return tr_vusb_available() || access("/dev/uhid", R_OK | W_OK) == 0;
+    return tr_steamdeck_backend()[0] != '\0';
 }
 
 const char *tr_steamdeck_backend(void) {
-    if (tr_vusb_available()) return "usb";
+    /* TAILREMOTE_DECK_BACKEND=uhid: skip the virtual USB device (for troubleshooting and tests). */
+    const char *force = getenv("TAILREMOTE_DECK_BACKEND");
+    bool want_uhid = force && strcmp(force, "uhid") == 0;
+    if (!want_uhid && tr_vusb_available()) return "usb";
     if (access("/dev/uhid", R_OK | W_OK) == 0) return "uhid";
     return "";
 }
@@ -163,7 +166,7 @@ static void *deck_thread(void *arg) {
 
 tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
                                     const uint8_t *serial, size_t serial_len) {
-    tr_vusb_deck_t *v = tr_vusb_create(attrs, attrs_len, serial, serial_len);
+    tr_vusb_deck_t *v = strcmp(tr_steamdeck_backend(), "usb") == 0 ? tr_vusb_create(attrs, attrs_len, serial, serial_len) : NULL;
     if (v) {
         tr_steamdeck_t *vd = calloc(1, sizeof(*vd));
         if (!vd) { tr_vusb_destroy(v); return NULL; }

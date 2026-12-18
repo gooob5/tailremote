@@ -8,7 +8,9 @@ const num = (v) => (Number.isFinite(v) ? v : null);
 const round = (v, digits = 1) => (v === null ? null : Number(v.toFixed(digits)));
 
 // report: RTCStatsReport (or a Map of stats). prev: what the last call returned in `next`.
-export function summarizeStats(report, prev) {
+// nowMs: the viewer's clock. The report's own timestamp is the time of the last packet in
+// Chrome, which stands still on a still picture.
+export function summarizeStats(report, prev, nowMs = Date.now()) {
   let video = null;
   let pair = null;
   for (const r of report.values()) {
@@ -18,7 +20,7 @@ export function summarizeStats(report, prev) {
   if (!video) return { stats: null, next: prev || null };
   const codec = video.codecId ? report.get(video.codecId)?.mimeType || '' : '';
   const now = {
-    timestamp: video.timestamp,
+    timestamp: nowMs,
     bytes: video.bytesReceived || 0,
     frames: video.framesDecoded || 0,
     decodeTime: video.totalDecodeTime || 0,
@@ -121,7 +123,7 @@ export function installStatsHook({ getSession, fetchHost, hud = false, win = win
       prevId = session.id;
     }
     const report = await session.pc.getStats();
-    const { stats, next } = summarizeStats(report, prevVideo);
+    const { stats, next } = summarizeStats(report, prevVideo, now());
     prevVideo = next;
     if (!stats) return null;
     if (session.id && fetchHost) {

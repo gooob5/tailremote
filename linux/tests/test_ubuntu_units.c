@@ -6,6 +6,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -775,6 +777,54 @@ static void test_vusb(void) {
     close(sv[0]);
 }
 
+static void test_steam_running(void) {
+    char dir[] = "/tmp/tr-proc-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd), "mkdir -p %s/45 %s/123 %s/self && printf 'steamwebhelper\\n' > %s/45/comm && printf 'bash\\n' > %s/123/comm", dir, dir, dir, dir, dir);
+    CHECK(system(cmd) == 0);
+    CHECK(!tr_steam_running_in(dir));
+    snprintf(cmd, sizeof(cmd), "printf 'steam\\n' > %s/123/comm", dir);
+    CHECK(system(cmd) == 0);
+    CHECK(tr_steam_running_in(dir));
+    CHECK(!tr_steam_running_in("/nonexistent-proc"));
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    CHECK(system(cmd) == 0);
+}
+
+static void test_steam_close_games(void) {
+    /* Two real processes: a "game" (SteamGameId in its environment) and an
+     * unrelated one. Only the game is asked to end. */
+    pid_t game = fork();
+    if (game == 0) {
+        char *const env[] = {"SteamGameId=730", NULL};
+        execle("/bin/sleep", "sleep", "60", (char *)NULL, env);
+        _exit(127);
+    }
+    pid_t other = fork();
+    if (other == 0) {
+        char *const env[] = {"SteamGameId=0", NULL}; /* 0 = no game */
+        execle("/bin/sleep", "sleep", "60", (char *)NULL, env);
+        _exit(127);
+    }
+    CHECK(game > 0 && other > 0);
+    usleep(300000);
+    int pids[16];
+    int n = tr_steam_signal_games_in("/proc", 0, pids, 16); /* count only */
+    bool saw_game = false, saw_other = false;
+    for (int i = 0; i < n && i < 16; ++i) {
+        if (pids[i] == game) saw_game = true;
+        if (pids[i] == other) saw_other = true;
+    }
+    CHECK(saw_game && !saw_other);
+    CHECK(tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0) >= 1);
+    int st = 0;
+    CHECK(waitpid(game, &st, 0) == game && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
+    CHECK(kill(other, 0) == 0); /* still alive */
+    kill(other, SIGKILL);
+    waitpid(other, &st, 0);
+}
+
 static void test_setup_controller(void) {
     CHECK(tr_setup_user_ok("owen"));
     CHECK(tr_setup_user_ok("a.b_c-d9"));
@@ -817,6 +867,8 @@ int main(void) {
     test_steamdeck();
     test_vusb();
     test_setup_controller();
+    test_steam_running();
+    test_steam_close_games();
     test_stream_watch();
     test_steam();
     test_x11_helpers();

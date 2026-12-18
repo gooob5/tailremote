@@ -2,7 +2,7 @@ import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js';
-import { launch } from './launch-params.js';
+import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
 import { installStatsHook } from './stats-hook.js';
@@ -93,6 +93,11 @@ function startViewer() {
     matchMedia('(pointer: coarse)').matches ||
     (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
   const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
+  // A Steam Deck: its screen is a fixed 1280x800, so the host makes a virtual
+  // display of exactly that, turns its own monitors off meanwhile, and the
+  // touchscreen taps where it touches (not as a trackpad).
+  const deckViewer = !phoneViewer && isDeckViewer(launch, screen.width, screen.height, navigator.maxTouchPoints || 0);
+  const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true;
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
   const toolbar = $('toolbar');
@@ -359,12 +364,13 @@ function startViewer() {
       // Hosts with an automatic virtual display (Linux GNOME): stream a
       // display made for this viewer's screen and refresh rate instead of a
       // real monitor; the host turns its real monitors off meanwhile.
-      if (host.autoVirtualDisplay && next && !next.isVirtual) {
+      if ((host.autoVirtualDisplay || wantsDeckDisplay()) && next && !next.isVirtual) {
         try {
           await viewerHzReady;
           if (!isSelectionCurrent(generation)) return;
+          const forDeck = wantsDeckDisplay();
           const created = await api('/api/displays', 'POST', {
-            ...viewerMatchTarget(host.platform),
+            ...(forDeck ? { ...deckDisplaySize(launch), hiDPI: false, solo: true } : viewerMatchTarget(host.platform)),
             refreshHz: Math.round(viewerHz),
           });
           if (created?.id) {
@@ -406,10 +412,10 @@ function startViewer() {
     // With the automatic virtual display there is one display for everyone:
     // a viewer that joins while another is streaming it takes it as it is
     // instead of resizing it under the other viewer.
-    const joinsOthers = host.autoVirtualDisplay && (host.connections || 0) > 0;
+    const joinsOthers = (host.autoVirtualDisplay || wantsDeckDisplay()) && (host.connections || 0) > 0;
     if (next.isVirtual && matchViewer && !phoneViewer && !joinsOthers) {
       const isWin = host.platform === 'windows';
-      const target = viewerMatchTarget(host.platform);
+      const target = wantsDeckDisplay() ? { ...deckDisplaySize(launch), hiDPI: false } : viewerMatchTarget(host.platform);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
       const curH = isWin ? (next.pixelHeight || next.height) : next.height;
       const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
@@ -438,6 +444,8 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    // The Deck's screen is touched where the picture is, not driven as a trackpad.
+    if (deckViewer && saved.touch === undefined) prefs.touch = 'direct';
     if (launch.game) {
       // Game streaming: sound on, full quality, highest frame rate.
       prefs.audio = true;
@@ -689,6 +697,9 @@ function startViewer() {
     send: (data) => current?.sendInput(data) ?? false,
     getHost,
     alwaysShow: launch.game,
+    refreshHost: async () => {
+      host = await api('/api/status');
+    },
   });
   installStatsHook({
     getSession: () => current,

@@ -629,7 +629,9 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
     }
   };
   const sessionCount = async () => (await (await hostGet('/api/status')).json()).sessions.length;
-  const steamLines = () => (fs.existsSync(process.env.TR_STEAM_LOG) ? fs.readFileSync(process.env.TR_STEAM_LOG, 'utf8').split('\n').filter(Boolean) : []);
+  const allSteamLines = () => (fs.existsSync(process.env.TR_STEAM_LOG) ? fs.readFileSync(process.env.TR_STEAM_LOG, 'utf8').split('\n').filter(Boolean) : []);
+  const steamLines = () => allSteamLines().filter((l) => l.includes('open/'));
+  const closeLines = () => allSteamLines().filter((l) => l.includes('close/'));
   const openViewer = async (query, viewport = { width: 1280, height: 800 }, { fakePad = false } = {}) => {
     const c = await browser.newContext({ viewport, deviceScaleFactor: 1 });
     await c.addInitScript((withPad) => {
@@ -770,6 +772,37 @@ if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
   check(await waitFor(() => padv.pg.url() === RET, 4000), 'Select + Start held on the controller exits to the return URL', padv.pg.url());
   check(await waitFor(async () => (await sessionCount()) === 0, 4000, 200), 'controller exit ended the host session');
   await closeAll(padv);
+
+  // ---- 8c. A Steam Deck viewer (res=deck, touchscreen): its own 1280x800 virtual display, taps land where touched ----
+  if (ORACLE && status0.virtualSolo) {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+    await c.addInitScript(() => {
+      const Orig = window.RTCPeerConnection;
+      window.RTCPeerConnection = function (...a) { const pc = new Orig(...a); window.__trTestPc = pc; return pc; };
+      window.RTCPeerConnection.prototype = Orig.prototype;
+      Object.setPrototypeOf(window.RTCPeerConnection, Orig);
+    });
+    const pg = await c.newPage();
+    await pg.goto(`${URL0}/t/${TOKEN}?res=deck&steam=1`);
+    const vs = await waitFor(async () => { const v = await videoState(pg); return v.decoded >= 1 ? v : null; }, 30000);
+    check(vs, 'Deck viewer streams');
+    const st = await (await hostGet('/api/status')).json();
+    const vd = st.displays.find((d) => d.isVirtual);
+    check(vd && vd.width === 1280 && vd.height === 800, 'Deck viewer gets a 1280x800 virtual display', JSON.stringify([vd?.width, vd?.height]));
+    // (The software encoder in these tests scales the stream down; the shape must stay 16:10.)
+    check(vs && Math.abs(vs.w / vs.h - 1.6) < 0.01, 'the stream is 16:10 like the Deck screen (no letterbox)', `${vs?.w}x${vs?.h}`);
+    const rect = await pg.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    // The picture fills the 1280x800 screen exactly, so a touch maps 1:1 (the mapping itself is unit-tested).
+    check(Math.abs(rect.w - 1280) < 1.5 && Math.abs(rect.h - 800) < 1.5 && Math.abs(rect.x) < 1.5 && Math.abs(rect.y) < 1.5,
+      'the picture fills the Deck screen with no bars', JSON.stringify(rect));
+    const closes = closeLines().length;
+    await closeAll({ pg, c });
+    check(await waitFor(() => closeLines().length > closes, 8000), 'when the Deck leaves, the host closes Big Picture', closeLines().join(','));
+    check(await waitFor(async () => !(await (await hostGet('/api/status')).json()).displays.some((d) => d.isVirtual), 6000, 300),
+      'when the Deck leaves, the virtual display goes away within seconds (monitors back)');
+  } else {
+    console.log('# Deck display checks skipped (no oracle or no solo-capable host)');
+  }
 }
 
 await browser.close();
