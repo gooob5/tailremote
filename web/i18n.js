@@ -1,4 +1,4 @@
-export const I18N_VERSION = '4e4404d5cd80';
+export const I18N_VERSION = '53bac03ac3ac';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -87,6 +87,10 @@ const EN_DICT = {
   "toolbar.deck": "Deck",
   "toolbar.deckAria": "Steam Deck controller passthrough",
   "toolbar.deckTitle": "Send this Steam Deck's controller to the host as a Steam Deck controller (back buttons, trackpads, gyro)",
+  "toolbar.exit": "Exit",
+  "toolbar.exitAria": "Exit and end the stream",
+  "toolbar.exitTitle": "End the stream and leave",
+  "conn.ended": "Stream ended. You can close this tab.",
   "toolbar.keys": "Keys",
   "toolbar.fullscreen": "Full screen",
   "toolbar.exitFullscreen": "Exit full screen",

@@ -1,6 +1,7 @@
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
+import { gameMaxSize, launch } from './launch-params.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
 import {
@@ -197,6 +198,7 @@ export function initSession({
 }) {
   const video = $('screen');
   const stage = $('stage');
+  let steamAsked = false;
   const panel = $('panel');
   let version = 0;
   let connectOverlayTimer;
@@ -575,11 +577,16 @@ export function initSession({
           }
         });
       };
-      const jb = createJitterBufferController(pc, () => current === session);
+      const jb = createJitterBufferController(pc, () => current === session, { lowLatency: launch.game });
       session.stopJb = jb.stop;
       pc.ontrack = ({ track, receiver }) => {
         if (current !== session) return;
         stream.addTrack(track);
+        if (launch.game && track.kind === 'audio') {
+          // Game streaming: audio plays out as soon as it arrives.
+          try { receiver.jitterBufferTarget = 0; } catch {}
+          try { receiver.playoutDelayHint = 0; } catch {}
+        }
         if (track.kind === 'video') {
           jb.setReceiver(receiver);
           video.srcObject = stream;
@@ -666,7 +673,16 @@ export function initSession({
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
-      const maxSize = resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
+      if (launch.game) request.lowLatency = true;
+      // Big Picture is asked for once per page load; the host only opens it for the first viewer.
+      if (launch.steam && !steamAsked) {
+        request.launchSteam = true;
+        steamAsked = true;
+      }
+      const maxSize = launch.game
+        ? gameMaxSize(launch, screen.width, screen.height, window.devicePixelRatio) ||
+          resolveOfferMaxSize(touchViewer, streamGeometry, false)
+        : resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
       if (maxSize) {
         request.maxWidth = maxSize.maxWidth;
         request.maxHeight = maxSize.maxHeight;

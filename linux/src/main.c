@@ -17,6 +17,7 @@
 #include <signal.h>
 #include <stdbool.h>
 #include "host/tr_update.h"
+#include "host/tr_steam.h"
 #include "tr_settings.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,7 +76,10 @@ static void print_help(void) {
         "  tailremote update [--check] Update to the latest release (checks the package's SHA-256)\n"
         "  tailremote set auto-virtual-display on|off\n"
         "                              GNOME: stream a virtual display at the viewer's size and\n"
-        "                              turn the real monitors off while connected (default on)\n"
+        "                              turn the real monitors off while connected (default off)\n"
+        "  tailremote set steam-on-connect on|off\n"
+        "                              Open Steam Big Picture when the first viewer connects\n"
+        "                              (default off; a viewer can ask with ?steam=1 instead)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -267,6 +271,14 @@ static void print_local_diagnostics(void) {
         printf("Auto display: %s\n", tr_settings_load_auto_virtual_display()
                ? "on (viewers get a virtual display at their size; real monitors off while connected)"
                : "off (tailremote set auto-virtual-display on)");
+    }
+
+    {
+        char steam_exe[512];
+        tr_steam_kind_t sk = tr_steam_detect(steam_exe, sizeof(steam_exe));
+        printf("Steam:      %s; Big Picture on connect: %s\n",
+               sk == TR_STEAM_NATIVE ? "installed" : sk == TR_STEAM_FLATPAK ? "installed (Flatpak)" : "not found",
+               tr_settings_load_steam_on_connect() ? "on" : "off (tailremote set steam-on-connect on)");
     }
 
     const char *render_state = "none";
@@ -744,7 +756,19 @@ int main(int argc, char **argv) {
                    on ? "on" : "off");
             return 0;
         }
-        fprintf(stderr, "Usage: tailremote set auto-virtual-display on|off\n");
+        if (argc == 4 && strcmp(argv[2], "steam-on-connect") == 0 &&
+            (strcmp(argv[3], "on") == 0 || strcmp(argv[3], "off") == 0)) {
+            bool on = strcmp(argv[3], "on") == 0;
+            if (!tr_settings_save_steam_on_connect(on)) {
+                fprintf(stderr, "Could not save the setting.\n");
+                return 1;
+            }
+            printf("Steam Big Picture on connect %s.%s\n", on ? "on" : "off",
+                   on && !tr_steam_available() ? " Steam was not found on this host yet." : "");
+            return 0;
+        }
+        fprintf(stderr, "Usage: tailremote set auto-virtual-display on|off\n"
+                        "       tailremote set steam-on-connect on|off\n");
         return 2;
     }
     if (strcmp(argv[1], "update") == 0) {

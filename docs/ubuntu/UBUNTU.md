@@ -164,7 +164,8 @@ GNOME Shell's top bar shows a sharing indicator.
   `RecordVirtual`, and they appear in GNOME Settings > Displays while in use.
   GNOME on Xorg cannot create them, and the host reports
   `virtualDisplays: false` there.
-- **Automatic virtual display** (GNOME Wayland, on by default). When a viewer
+- **Automatic virtual display** (GNOME Wayland, **off by default**; turn it on
+  with `tailremote set auto-virtual-display on`). When a viewer
   connects, the host makes a virtual display at the viewer's screen size and
   refresh rate and streams that. The real monitors turn off meanwhile, so
   windows open where you can see them and nothing is left on show at the
@@ -172,13 +173,28 @@ GNOME Shell's top bar shows a sharing indicator.
   reload), the virtual display goes away and the real monitors come back with
   their previous layout: positions, scale, rotation, modes and primary. If
   the host stops while the monitors are off, it restores them at its next
-  start. Turn it off with `tailremote set auto-virtual-display off`; the
-  display menu still offers a virtual display by hand.
+  start. `tailremote set auto-virtual-display off` turns it off again; the
+  display menu always offers a virtual display by hand.
+  - **Status: not yet proven on real multi-monitor hardware.** One user
+    found it glitchy on a desktop with an RTX 3070 and two monitors (one
+    rotated). That setup is not available for testing here; it was modelled
+    in a real GNOME Shell session (two monitors, one rotated, 180 Hz and
+    75 Hz). That found and fixed a crash when a second viewer resized the
+    display (below), but real graphics drivers can behave differently, so it
+    stays opt-in. If you try it, `journalctl --user -u tailremote` has
+    timing lines for every layout change, and
+    `tests/ubuntu/auto-display/layout_watch.py` prints each change with a
+    timestamp. Switching real monitors off and on again is a real modeset on
+    your GPU and can blank them for a moment.
+  - Resizing the display while the real monitors are off makes GNOME switch
+    them back on for about half a second before the new virtual monitor
+    takes over; the viewer does not resize it by itself.
   - The refresh rate follows the viewer on GNOME 50 (Ubuntu 26.04), for
     example 120 Hz for a ProMotion Mac. GNOME 46 (Ubuntu 24.04) makes virtual
     monitors at 60 Hz only.
   - With several viewers at once, they share the one virtual display, sized
-    for the viewer that connected first.
+    for the viewer that connected first. A viewer that joins takes it as it
+    is (letterboxed) instead of resizing it under the others.
   - The layout change is temporary: GNOME's `monitors.xml` is not touched,
     and no "Keep changes?" dialog appears.
 - **GNOME 50 (Ubuntu 26.04)** has no Xorg session. The host uses the Wayland
@@ -269,6 +285,43 @@ flatpak override --user --filesystem=/run/udev:ro com.google.Chrome
 In Game Mode, set the controller layout for Chrome to a gamepad layout;
 the trackpads then still work as a mouse (use the Game button for camera
 control).
+
+### Launcher URLs, Steam Big Picture and Exit
+
+A launcher (for example a Steam Deck device picker that lists hosts) can open
+the viewer in game streaming mode with query parameters on the viewer URL,
+for example
+`http://host:7442/t/<token>?mode=game&steam=1&res=deck&return=<url-encoded URL>`
+(the Tailscale URL works the same way):
+
+| Parameter | Effect |
+| --- | --- |
+| `mode=game` (or `game=1`) | Game streaming: audio on, no data saver, highest frame rate, the browser's jitter buffer held at 0-30 ms, encoder start rate 25 Mbit/s (it adapts from there), and the first click captures mouse and keyboard as if Game was pressed. The stream is limited to the device's screen size. |
+| `res=deck`, `res=WxH`, `res=native` | Largest stream size: 1280x800, an explicit size, or this device's screen (the default in game mode). With the automatic virtual display on, the host renders at that size natively; otherwise the host monitor is scaled down to fit. |
+| `steam=1` | Open Steam Big Picture on the host (`steam steam://open/bigpicture`; native, Snap or Flatpak Steam). Only for the first viewer to connect, and at most once a minute, so a reload never pulls a running game back to the menu. |
+| `return=<URL>` | Where the Exit button goes. Only `http` and `https` URLs are followed. |
+
+Game mode, `res` and `return` survive a reload of the tab; `steam` is asked
+for once per page load. `tailremote set steam-on-connect on` makes the host
+open Big Picture for every first viewer without a parameter
+(`tailremote status` shows whether Steam was found). The host's
+`/api/status` reports `steam` and `steamOnConnect`.
+
+**Exit** (the last button of the top bar) ends the stream, then follows
+`return=` if the launcher gave one, otherwise closes the window (a tab the
+browser will not close shows "Stream ended"). For kiosk mode, where there is
+no pointer to reach the bar: hold **Select + Start** (View + Menu on a Steam
+Deck) on the controller for about 1.2 seconds. That works from the
+browser's gamepad list and from the Steam Deck passthrough; it is only
+active when the page was opened with `mode=game` or `return=`.
+
+What is not covered: Steam, Chrome's behaviour in a Steam kiosk shortcut and
+the Deck's own controller are untested here (no Deck, no x86 Steam). The
+exit chord for the passthrough reads View and Menu from bits 4 and 6 of byte
+9 of the Deck's report, as the Linux `hid-steam` driver does; that is
+unverified on a Deck. The encoders were already tuned for low latency
+(NVENC ultra-low-latency, VAAPI low-delay, one reference frame); no
+end-to-end latency was measured.
 
 **Steam Deck controller passthrough (experimental).** The browser's gamepad
 interface only sees an Xbox-style pad: no back buttons, no trackpads, no

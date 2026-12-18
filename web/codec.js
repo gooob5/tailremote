@@ -231,7 +231,8 @@ export async function setViewerOffer(pc, display, fps, codec) {
   return { hevcLevel: verifiedHEVCLevel };
 }
 
-export function createJitterBufferController(pc, isActive) {
+// lowLatency (game streaming): never buffer more than a little, whatever the RTT.
+export function createJitterBufferController(pc, isActive, { lowLatency = false } = {}) {
   let videoReceiver = null;
   let targetMs = null;
   let timer = null;
@@ -261,7 +262,11 @@ export function createJitterBufferController(pc, isActive) {
       }
       const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
       if (rttMs !== null) {
-        if (rttMs >= 80) apply(50);
+        if (lowLatency) {
+          if (rttMs >= 80) apply(30);
+          else if (rttMs >= 20) apply(10);
+          else apply(0);
+        } else if (rttMs >= 80) apply(50);
         else if (rttMs >= 20) apply(30);
         else if (rttMs < 3) apply(0);
         else if (rttMs < 15) apply(null);

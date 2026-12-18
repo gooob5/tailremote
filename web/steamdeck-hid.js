@@ -25,7 +25,7 @@ const hasVendorCollection = (device) =>
   device.vendorId === DECK.vendorId && device.productId === DECK.productId &&
   (device.collections || []).some((c) => c.usagePage === DECK.usagePage);
 
-export function installSteamDeck({ button, send, getHost, win = window }) {
+export function installSteamDeck({ button, send, getHost, onButtons, win = window }) {
   const hid = win.navigator.hid;
   let device = null;
   let hello = null;
@@ -44,7 +44,9 @@ export function installSteamDeck({ button, send, getHost, win = window }) {
 
   function onReport(event) {
     const bytes = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
-    if (isDeckReport(bytes)) send({ type: 'steamdeck', data: bytes });
+    if (!isDeckReport(bytes)) return;
+    onButtons?.(bytes);
+    send({ type: 'steamdeck', data: bytes });
   }
 
   async function start(dev) {

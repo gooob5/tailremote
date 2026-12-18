@@ -56,9 +56,10 @@ E2E counts differ between rows because the checks are conditional:
 | Upload to Downloads (localized XDG dir), path traversal blocked | E2E | E2E | E2E | E2E |
 | Audio (Opus; host tone reaches the viewer) | E2E | E2E | E2E | E2E |
 | Virtual displays (create, stream, delete) | E2E | No | No | No |
-| Automatic virtual display: real monitors off, exact layout restore, recovery after a crash | E2E (two monitors, one rotated) | No | No | No |
+| Automatic virtual display (opt-in): real monitors off, exact layout restore, recovery after a crash, two viewers and a resize while streaming | E2E (two monitors, one rotated); not tried on real multi-monitor hardware | No | No | No |
 | Game input: raw relative mouse, position-free buttons | E2E (host side, WebRTC frames) | E2E in CI (same Mutter path) | Not run (portal NotifyPointerMotion; manual job) | E2E (KWin X11, XTest) |
 | Gamepads as Xbox 360 pads (uinput) | E2E (evdev device, A button, left stick, removal) | E2E in CI | Same code, not run | E2E (device appears and is removed) |
+| Launcher URLs (`mode=game`, `steam=1`, `res=`, `return=`), Steam Big Picture launch, Exit button and Select + Start chord | E2E with a stand-in `steam` (arguments, first viewer only, host option), fake controller; real Steam not run | E2E (24.04, same checks) | Same code | E2E (24.04 KWin X11, same checks) |
 | Steam Deck controller passthrough (uhid 28de:1205) | E2E host side: hidraw client sees the device, attribute/serial/settings replies, raw reports byte for byte, removal | Same code | Same code | E2E (24.04, same checks) |
 | Steam Deck passthrough, viewer (WebHID) and Steam recognising the device | Unit tests with a fake device only; not run on a Deck or with Steam (no hardware here) | | | |
 | Viewer game mode (Game button, pointer lock, keyboard lock) | Button offered (E2E); lock path unit-tested only: headless Chromium does not grant pointer lock | Same | Same | Same |

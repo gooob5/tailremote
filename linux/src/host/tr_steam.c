@@ -1,0 +1,162 @@
+#include "tr_steam.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define STEAM_URL "steam://open/bigpicture"
+#define FLATPAK_ID "com.valvesoftware.Steam"
+#define LAUNCH_GAP_MS 60000ULL
+#define GAP_ENV "TAILREMOTE_STEAM_LAUNCH_GAP_MS" /* tests only */
+
+static bool is_exec_file(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode) && access(p, X_OK) == 0;
+}
+
+static bool is_dir(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* Find name in the colon-separated list; out gets the full path. */
+static bool find_in_path(const char *path_env, const char *name, char *out, size_t cap) {
+    if (!path_env || !name) return false;
+    const char *p = path_env;
+    while (*p) {
+        const char *end = strchr(p, ':');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len > 0 && p[0] == '/' && len < cap - strlen(name) - 2) {
+            char cand[512];
+            int n = snprintf(cand, sizeof(cand), "%.*s/%s", (int)len, p, name);
+            if (n > 0 && (size_t)n < sizeof(cand) && is_exec_file(cand)) {
+                snprintf(out, cap, "%s", cand);
+                return true;
+            }
+        }
+        if (!end) break;
+        p = end + 1;
+    }
+    return false;
+}
+
+tr_steam_kind_t tr_steam_detect_in(const char *path_env, const char *home, const char *system_flatpak_dir,
+                                   char *exe_out, size_t cap) {
+    if (!exe_out || cap < 2) return TR_STEAM_NONE;
+    exe_out[0] = '\0';
+    char found[512];
+    if (find_in_path(path_env, "steam", found, sizeof(found))) {
+        snprintf(exe_out, cap, "%s", found);
+        return TR_STEAM_NATIVE;
+    }
+    static const char *const fixed[] = {"/usr/games/steam", "/usr/bin/steam", "/snap/bin/steam"};
+    if (!path_env || strstr(path_env, "/usr/bin") != NULL || path_env[0] == '\0') {
+        for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
+            if (is_exec_file(fixed[i])) {
+                snprintf(exe_out, cap, "%s", fixed[i]);
+                return TR_STEAM_NATIVE;
+            }
+        }
+    }
+    char app[512];
+    bool have_app = false;
+    if (home && home[0] == '/') {
+        snprintf(app, sizeof(app), "%s/.local/share/flatpak/app/%s", home, FLATPAK_ID);
+        have_app = is_dir(app);
+    }
+    if (!have_app) {
+        snprintf(app, sizeof(app), "%s/app/%s", system_flatpak_dir ? system_flatpak_dir : "/var/lib/flatpak", FLATPAK_ID);
+        have_app = is_dir(app);
+    }
+    if (have_app && find_in_path(path_env, "flatpak", found, sizeof(found))) {
+        snprintf(exe_out, cap, "%s", found);
+        return TR_STEAM_FLATPAK;
+    }
+    return TR_STEAM_NONE;
+}
+
+tr_steam_kind_t tr_steam_detect(char *exe_out, size_t cap) {
+    return tr_steam_detect_in(getenv("PATH"), getenv("HOME"), NULL, exe_out, cap);
+}
+
+bool tr_steam_available(void) {
+    char exe[512];
+    return tr_steam_detect(exe, sizeof(exe)) != TR_STEAM_NONE;
+}
+
+int tr_steam_command(tr_steam_kind_t kind, const char *exe, const char *argv_out[6]) {
+    if (!exe || !exe[0] || !argv_out) return 0;
+    int n = 0;
+    argv_out[n++] = exe;
+    if (kind == TR_STEAM_FLATPAK) {
+        argv_out[n++] = "run";
+        argv_out[n++] = FLATPAK_ID;
+    } else if (kind != TR_STEAM_NATIVE) {
+        return 0;
+    }
+    argv_out[n++] = STEAM_URL;
+    argv_out[n] = NULL;
+    return n;
+}
+
+bool tr_steam_gap_ok(uint64_t last_ms, uint64_t now_ms, uint64_t min_gap_ms) {
+    return last_ms == 0 || now_ms < last_ms || now_ms - last_ms >= min_gap_ms;
+}
+
+static uint64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+bool tr_steam_launch_bigpicture(void) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t last_ms;
+    char exe[512];
+    tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));
+    const char *argv[6];
+    if (tr_steam_command(kind, exe, argv) == 0) return false;
+
+    pthread_mutex_lock(&mu);
+    uint64_t now = mono_ms();
+    uint64_t gap = LAUNCH_GAP_MS;
+    const char *gap_env = getenv(GAP_ENV);
+    if (gap_env && gap_env[0]) gap = strtoull(gap_env, NULL, 10);
+    if (!tr_steam_gap_ok(last_ms, now, gap)) {
+        pthread_mutex_unlock(&mu);
+        return false;
+    }
+    last_ms = now;
+    pthread_mutex_unlock(&mu);
+
+    /* Double fork: the host never has to reap Steam, and Steam outlives it. */
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        pid_t pid2 = fork();
+        if (pid2 != 0) _exit(pid2 < 0 ? 1 : 0);
+        setsid();
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+            if (nul > 2) close(nul);
+        }
+        signal(SIGPIPE, SIG_DFL);
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    fprintf(stderr, "[tailremote] steam: opening Big Picture via %s\n", argv[0]);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}

@@ -592,6 +592,146 @@ check(consoleErrors.filter((e) => {
   consoleErrors.slice(0, 3).join(' | '));
 
 check(http404.length === 0, 'no failing HTTP requests from viewer', [...new Set(http404)].join(', '));
+
+// ---- 8. game streaming launch parameters and Steam Big Picture ----
+// Steam is a stand-in script on the host's PATH that records its arguments.
+if (process.env.TR_STEAM_LOG && process.env.TR_RESTART_CMD) {
+  // New connection each time: a pooled one dies with the host process on restart.
+  const hostGet = async (p, init = {}) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await fetch(URL0 + p, { ...init, headers: { Cookie: `tr_auth=${TOKEN}`, Connection: 'close' } });
+      } catch (e) {
+        if (i >= 5) throw e;
+        await sleep(300);
+      }
+    }
+  };
+  const sessionCount = async () => (await (await hostGet('/api/status')).json()).sessions.length;
+  const steamLines = () => (fs.existsSync(process.env.TR_STEAM_LOG) ? fs.readFileSync(process.env.TR_STEAM_LOG, 'utf8').split('\n').filter(Boolean) : []);
+  const openViewer = async (query, viewport = { width: 1280, height: 800 }, { fakePad = false } = {}) => {
+    const c = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+    await c.addInitScript((withPad) => {
+      const Orig = window.RTCPeerConnection;
+      window.RTCPeerConnection = function (...a) { const pc = new Orig(...a); window.__trTestPc = pc; return pc; };
+      window.RTCPeerConnection.prototype = Orig.prototype;
+      Object.setPrototypeOf(window.RTCPeerConnection, Orig);
+      if (withPad) {
+        // A standard-mapping controller; window.__chord holds Select + Start.
+        window.__chord = false;
+        const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+        const pad = { id: 'Fake pad (Vendor: 045e Product: 028e)', index: 0, connected: true, mapping: 'standard',
+          buttons, axes: [0, 0, 0, 0], timestamp: 0 };
+        navigator.getGamepads = () => { buttons[8].pressed = buttons[9].pressed = window.__chord; return [pad]; };
+      }
+    }, fakePad);
+    const pg = await c.newPage();
+    const offers = [];
+    pg.on('request', (r) => { if (r.url().endsWith('/api/offer') && r.method() === 'POST') offers.push(JSON.parse(r.postData() || '{}')); });
+    await pg.goto(`${URL0}/t/${TOKEN}${query}`);
+    const vs = await waitFor(async () => { const s = await videoState(pg); return s.decoded >= 1 ? s : null; }, 30000);
+    return { c, pg, offers, vs };
+  };
+  const closeAll = async (...vs) => {
+    for (const v of vs) await v.pg.close({ runBeforeUnload: true }).catch(() => {});
+    for (const v of vs) await v.c.close().catch(() => {});
+    return waitFor(async () => (await sessionCount()) === 0, 30000, 300);
+  };
+
+  // The /t/<token> redirect keeps launch parameters, and only those.
+  const redirect = async (q) => (await fetch(`${URL0}/t/${TOKEN}${q}`, { redirect: 'manual' })).headers.get('location');
+  check(await redirect('?mode=game&steam=1&res=deck') === '/?mode=game&steam=1&res=deck', 'token redirect keeps launch parameters');
+  check(await redirect('') === '/', 'token redirect without parameters goes to /');
+  check(await redirect('?return=http%3A%2F%2Fpicker.local%3A9000%2Fdevices') === '/?return=http%3A%2F%2Fpicker.local%3A9000%2Fdevices',
+    'token redirect keeps a percent-encoded return URL');
+  check(await redirect('?x=a;b') === '/', 'token redirect drops a query with other characters');
+  check(await redirect('?x=%zz') === '/', 'token redirect drops a malformed escape');
+
+  await page.close({ runBeforeUnload: true }).catch(() => {});
+  check(await waitFor(async () => (await sessionCount()) === 0, 30000, 300), 'no viewers left before the Steam checks');
+  execSync(process.env.TR_RESTART_CMD, { stdio: 'inherit' });
+  fs.writeFileSync(process.env.TR_STEAM_LOG, '');
+  const status0 = await (await hostGet('/api/status')).json();
+  check(status0.steam === true && status0.steamOnConnect === false, 'status: Steam found, Big Picture on connect off',
+    JSON.stringify([status0.steam, status0.steamOnConnect]));
+
+  // A launcher URL: game mode, Deck-sized, Big Picture.
+  const g = await openViewer('?mode=game&steam=1&res=deck', { width: 1920, height: 1080 });
+  check(g.vs, 'game mode viewer streams');
+  const offer = g.offers[0] || {};
+  check(offer.lowLatency === true && offer.launchSteam === true && offer.audio === true,
+    'offer asks for low latency, Steam and audio', JSON.stringify(offer).slice(0, 160));
+  check(offer.maxWidth === 1280 && offer.maxHeight === 800, 'offer limits the stream to the Deck size (res=deck)',
+    `${offer.maxWidth}x${offer.maxHeight}`);
+  check(await waitFor(() => steamLines().length >= 1, 8000), 'host opened Steam Big Picture');
+  check(steamLines()[0] === 'steam://open/bigpicture', 'Steam got steam://open/bigpicture', steamLines()[0]);
+  const gv = g.vs || {};
+  check(gv.w <= 1280 && gv.h <= 800 && gv.w > 0, 'stream is no larger than 1280x800', `${gv.w}x${gv.h}`);
+
+  // A second viewer does not open it again.
+  await sleep(1500); // past the (test) launch gap
+  const second = await openViewer('?mode=game&steam=1');
+  await sleep(1500);
+  check(steamLines().length === 1, 'a second viewer does not relaunch Steam', String(steamLines().length));
+  check(second.offers[0]?.maxWidth === 1280 && second.offers[0]?.maxHeight === 800,
+    'without res, game mode streams at the device screen size', `${second.offers[0]?.maxWidth}x${second.offers[0]?.maxHeight}`);
+  check(await closeAll(g, second), 'viewers left');
+
+  // Without parameters the viewer asks for nothing.
+  await sleep(1200);
+  const plain = await openViewer('');
+  check(plain.offers[0] && plain.offers[0].lowLatency === undefined && plain.offers[0].launchSteam === undefined,
+    'plain viewer sends neither lowLatency nor launchSteam');
+  await sleep(1500);
+  check(steamLines().length === 1, 'plain viewer does not open Steam', String(steamLines().length));
+  await closeAll(plain);
+
+  // Host option: the first viewer gets Big Picture without asking.
+  execSync(`${process.env.TR_STEAM_SET_CMD} on`, { stdio: 'inherit' });
+  await sleep(1200);
+  const auto = await openViewer('');
+  check(await waitFor(() => steamLines().length === 2, 8000), 'steam-on-connect opens Big Picture for a plain viewer', String(steamLines().length));
+  await closeAll(auto);
+  execSync(`${process.env.TR_STEAM_SET_CMD} off`, { stdio: 'inherit' });
+  await sleep(1200);
+  const off = await openViewer('');
+  await sleep(1500);
+  check(steamLines().length === 2, 'steam-on-connect off: no launch', String(steamLines().length));
+  await closeAll(off);
+  // ---- 8b. Exit button and controller chord ----
+  const RET = `${URL0}/returned-here`;
+  const ex = await openViewer(`?mode=game&return=${encodeURIComponent(RET)}`);
+  check(ex.vs, 'viewer opened with a return URL streams');
+  check(await ex.pg.evaluate(() => Boolean(document.getElementById('exitButton')) && !document.getElementById('exitButton').hidden),
+    'Exit button is in the toolbar');
+  check(await sessionCount() === 1, 'one session before Exit', String(await sessionCount()));
+  await ex.pg.evaluate(() => document.getElementById('exitButton').click());
+  check(await waitFor(() => ex.pg.url() === RET, 8000), 'Exit goes back to the return URL', ex.pg.url());
+  check(await waitFor(async () => (await sessionCount()) === 0, 4000, 200), 'Exit ended the host session at once');
+  await closeAll(ex);
+
+  const noret = await openViewer('');
+  check(noret.vs, 'plain viewer streams');
+  await noret.pg.evaluate(() => document.getElementById('exitButton').click());
+  const gone = await waitFor(async () => noret.pg.isClosed() || (await noret.pg.evaluate(
+    () => !document.getElementById('connection').hidden && /ended/i.test(document.getElementById('connection').textContent)).catch(() => false)), 5000);
+  check(gone, 'without a return URL, Exit closes the window or says the stream ended');
+  check(await waitFor(async () => (await sessionCount()) === 0, 4000, 200), 'Exit ended the host session (no return URL)');
+  await closeAll(noret);
+
+  // A controller: Select + Start held for a second and a bit.
+  const padv = await openViewer(`?mode=game&return=${encodeURIComponent(RET)}`, { width: 1280, height: 800 }, { fakePad: true });
+  check(padv.vs, 'viewer with a controller streams');
+  await padv.pg.evaluate(() => window.dispatchEvent(new Event('gamepadconnected')));
+  await sleep(500);
+  await padv.pg.evaluate(() => { window.__chord = true; });
+  await sleep(600);
+  check(padv.pg.url() !== RET, 'Select + Start held for 0.6 s does not exit yet');
+  check(await waitFor(() => padv.pg.url() === RET, 4000), 'Select + Start held on the controller exits to the return URL', padv.pg.url());
+  check(await waitFor(async () => (await sessionCount()) === 0, 4000, 200), 'controller exit ended the host session');
+  await closeAll(padv);
+}
+
 await browser.close();
 fs.writeFileSync(process.env.TR_RESULTS || '/tmp/tr-e2e-results.json', JSON.stringify(results, null, 2));
 console.log(`${failures ? 'FAILED' : 'PASSED'}: ${results.length - failures}/${results.length}`);
