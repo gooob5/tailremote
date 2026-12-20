@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <dirent.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -458,6 +459,37 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
   if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
+    } else if (strcmp(type, "steam-prompt-answer") == 0) {
+        /* The Steam Deck answered Steam's launch question in its own dialog: apply it on
+         * HCPC's Steam (trsteam.py, local debug port). Only known answers, plain words. */
+        const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
+        const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
+        const char *kind = tr_jv_str(tr_jv_get(root, "kind"), "");
+        const char *value = tr_jv_str(tr_jv_get(root, "value"), "");
+        bool okk = strcmp(kind, "eula") == 0 || strcmp(kind, "option") == 0 || strcmp(kind, "cancel") == 0 ||
+                   strcmp(kind, "continue") == 0 || strcmp(kind, "cloud") == 0;
+        bool oka = appid[0] && strlen(appid) < 16 && strspn(appid, "0123456789") == strlen(appid) &&
+                   strlen(action) < 16 && strspn(action, "0123456789") == strlen(action);
+        bool okv = strlen(value) < 40 && strspn(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") == strlen(value);
+        const char *home = getenv("HOME");
+        if (okk && oka && okv && home) {
+            char helper[512];
+            snprintf(helper, sizeof(helper), "%s/.config/tailremote/trsteam.py", home);
+            fprintf(stderr, "[tailremote] steam: viewer answered app %s action %s: %s %s\n", appid, action[0] ? action : "?", kind, value);
+            pid_t pid = fork();
+            if (pid == 0) {
+                if (fork() == 0) {
+                    execlp("timeout", "timeout", "15", "python3", helper, "answer", appid, action[0] ? action : "0", kind,
+                           value[0] ? value : "-", (char *)NULL);
+                    _exit(127);
+                }
+                _exit(0);
+            } else if (pid > 0) {
+                waitpid(pid, NULL, 0);
+            }
+        } else {
+            fprintf(stderr, "[tailremote] steam: ignored a malformed launch answer from the viewer\n");
+        }
  } else if (strcmp(type, "audio-gain") == 0) {
         tr_audio_set_gain(s->audio, tr_jv_num(tr_jv_get(root, "gain"), 1.0));
     } else if (strcmp(type, "steam-close-game") == 0) {

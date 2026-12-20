@@ -30,6 +30,7 @@ typedef struct {
     char appid[24];
     char task[48];
     char detail[160];
+    char action[16]; /* Steam's ActionID for this launch */
     bool waiting;
     bool failed;
     bool done;  /* Completed / Failed / Cancelled */
@@ -41,6 +42,11 @@ static bool tr_steam_task_line(tr_steam_task_state_t *t, const char *line) {
     snprintf(tag, sizeof(tag), "[AppID %s,", t->appid);
     const char *a = strstr(line, tag);
     if (!a) return false;
+    const char *ai = strstr(a, "ActionID ");
+    if (ai) {
+        size_t n = strspn(ai + 9, "0123456789");
+        if (n > 0 && n < sizeof(t->action)) { memcpy(t->action, ai + 9, n); t->action[n] = 0; }
+    }
     const char *l = strstr(a, "LaunchApp ");
     if (!l) return false;
     l += 10;
@@ -146,6 +152,40 @@ static bool tr_host_screen_locked(void) {
     return strstr(b, "true") != NULL;
 }
 
+/* Local time of a console_log line ("[2026-12-18 22:14:38] ..."), 0 if none. */
+static time_t tr_steam_line_time(const char *line) {
+    struct tm tm;
+    memset(&tm, 0, sizeof(tm));
+    if (sscanf(line, "[%d-%d-%d %d:%d:%d]", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6) return 0;
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    tm.tm_isdst = -1;
+    return mktime(&tm);
+}
+
+/* Steam's own question for this launch (EULA, launch options, cloud), read from HCPC's Steam
+ * through its local debug port by ~/.config/tailremote/trsteam.py, as one JSON line:
+ *   {"type":"game-state","state":"prompt","request":"ShowEula","actionId":"34",...}
+ * The viewer shows it as the Steam Deck's own Remote Play dialog and sends the answer back
+ * (steam-prompt-answer). Missing helper or debug port: nothing is sent, and the viewer falls
+ * back to showing HCPC's screen. */
+static bool tr_steam_prompt_describe(const char *appid, const char *action, const char *task, char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    char cmd[700];
+    out[0] = 0;
+    if (!home || strspn(appid, "0123456789") != strlen(appid) || strspn(action, "0123456789") != strlen(action) ||
+        strspn(task, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != strlen(task) || !appid[0])
+        return false;
+    snprintf(cmd, sizeof(cmd), "timeout 8 python3 \"%s/.config/tailremote/trsteam.py\" describe %s %s %s 2>>/tmp/trsteam.err",
+             home, appid, action[0] ? action : "0", task);
+    FILE *p = popen(cmd, "r");
+    if (!p) return false;
+    if (!fgets(out, (int)cap, p)) out[0] = 0;
+    pclose(p);
+    out[strcspn(out, "\r\n")] = 0;
+    return out[0] == '{';
+}
+
 typedef struct {
     char appid[24];
     tr_task_send_fn send;
@@ -171,6 +211,10 @@ static void *tr_steam_tasks_thread(void *p) {
     if (!f) fprintf(stderr, "[tailremote] steam: no console_log.txt; launch steps not reported\n");
     bool last_wait = false;
     bool locked = false;
+    time_t t0 = time(NULL);
+    int wait_ticks = 0;
+    bool described = false;
+    char prompt[8192];
     char last_task[48] = "";
     for (int i = 0; f && i < 20 * 60 * 60 && atomic_load(a->running); i++) {
         struct stat sb;
@@ -178,16 +222,29 @@ static void *tr_steam_tasks_thread(void *p) {
         bool changed = false;
         while (fgets(line, sizeof(line), f)) {
             if (!strchr(line, '\n')) { fseek(f, -(long)strlen(line), SEEK_CUR); break; } /* partial: retry */
+            time_t lt = tr_steam_line_time(line);
+            if (lt && lt < t0 - 3) continue; /* an earlier launch's steps, still in the backlog */
             if (tr_steam_task_line(&t, line)) changed = true;
         }
         clearerr(f);
         if (changed && (t.waiting != last_wait || strcmp(t.task, last_task) != 0)) {
+            if (!t.waiting || strcmp(t.task, last_task) != 0) { wait_ticks = 0; described = false; }
             last_wait = t.waiting;
             snprintf(last_task, sizeof(last_task), "%s", t.task);
             tr_steam_task_json(&t, msg, sizeof(msg));
             a->send(a->ctx, msg);
             fprintf(stderr, "[tailremote] steam: launch step %s%s%s%s\n", t.task, t.waiting ? " (waiting on the user)" : "",
                     t.detail[0] ? ": " : "", t.detail);
+        }
+        /* Steam settles its own quick checks at once; a question still open after 1 s is the user's. */
+        if (t.waiting && !described && ++wait_ticks >= 4) {
+            described = true;
+            if (tr_steam_prompt_describe(t.appid, t.action, t.task, prompt, sizeof(prompt))) {
+                a->send(a->ctx, prompt);
+                fprintf(stderr, "[tailremote] steam: sent Steam's %s question (action %s) to the viewer (%zu bytes)\n", t.task, t.action, strlen(prompt));
+            } else {
+                fprintf(stderr, "[tailremote] steam: no details for Steam's %s question (trsteam.py / debug port); viewer shows HCPC's screen\n", t.task);
+            }
         }
         if (i % 4 == 0) {
             bool lk = tr_host_screen_locked();
