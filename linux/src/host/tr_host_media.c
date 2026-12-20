@@ -304,6 +304,7 @@ static int shader_procs(int sig) {
 static void task_send(void *h, const char *m) { watch_send((tr_host_t *)h, m); }
 /* Busy: the viewer chose to quit HCPC's running game for its own; start it once that one has gone. */
 static atomic_bool g_launch_after_quit;
+static atomic_bool g_viewer_started; /* a viewer started the game HCPC runs */
 static void *app_watch_thread(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     char appid[24], msg[200];
@@ -452,9 +453,11 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             int k = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
             fprintf(stderr, "[tailremote] steam: closing %s (%d process(es)) for %s\n", running, k, appid);
             atomic_store(&g_launch_after_quit, true);
+            atomic_store(&g_viewer_started, true);
             ok = true;
         } else {
             ok = tr_steam_launch_app(appid);
+            if (ok) atomic_store(&g_viewer_started, true);
         }
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
@@ -682,6 +685,12 @@ void tr_host_game_session_left(tr_host_t *host) {
     }
     pthread_mutex_unlock(&host->mu);
     if (stopping || others) return;
+    char running[24] = "";
+    if (!atomic_exchange(&g_viewer_started, false) && tr_steam_running_appid(running, sizeof(running))) {
+        fprintf(stderr, "[tailremote] steam: viewer left without starting a game; HCPC's game %s left running\n", running);
+        if (wake) tr_host_wake_reaper(host);
+        return;
+    }
     (void)tr_steam_close_session();
     if (wake) tr_host_wake_reaper(host);
 }
