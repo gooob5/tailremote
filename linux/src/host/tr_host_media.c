@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_steam.h"
+#include "tr_steam_tasks.h"
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
 #include "transfer_pacer.h"
@@ -299,6 +300,9 @@ static int shader_procs(int sig) {
     closedir(d);
     return n;
 }
+static void task_send(void *h, const char *m) { watch_send((tr_host_t *)h, m); }
+/* Busy: the viewer chose to quit HCPC's running game for its own; start it once that one has gone. */
+static atomic_bool g_launch_after_quit;
 static void *app_watch_thread(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     char appid[24], msg[200];
@@ -309,6 +313,12 @@ static void *app_watch_thread(void *arg) {
     int gone = 0, cancel_ticks = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
+    if (atomic_exchange(&g_launch_after_quit, false)) {
+        for (int w = 0; w < 30 && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0; w++) usleep(500 * 1000);
+        fprintf(stderr, "[tailremote] steam: previous game closed, starting %s\n", appid);
+        (void)tr_steam_launch_app(appid);
+    }
+    tr_steam_tasks_watch(appid, task_send, host, &g_app_watch);
     fprintf(stderr, "[tailremote] steam: app %s install state %d\n", appid, st);
     for (int i = 0; i < 7200 && !host->stopping; i++) {
         if (waiting) {
@@ -423,7 +433,28 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         s->steamdeck = NULL;
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
-  bool ok = tr_steam_launch_app(appid);
+        /* Remote Play parity: HCPC already running another game -> ask the viewer (busy);
+         * the same game -> stream it; force -> quit that one, then start this one. */
+        char running[24] = "";
+        bool force = tr_jv_bool(tr_jv_get(root, "force"), false);
+        bool ok;
+        (void)tr_steam_running_appid(running, sizeof(running));
+        if (running[0] && strcmp(running, appid) != 0 && !force) {
+            char m[200];
+            snprintf(m, sizeof(m), "{\"type\":\"game-state\",\"state\":\"busy\",\"running\":\"%s\"}", running);
+            if (s->rtc) tailrtc_send_datachannel(s->rtc, m, strlen(m));
+            fprintf(stderr, "[tailremote] steam: app %s asked for, but HCPC is running %s; asked the viewer\n", appid, running);
+            ok = false;
+        } else if (running[0] && strcmp(running, appid) == 0) {
+            ok = true; /* already running: the watch reports it at once */
+        } else if (running[0]) {
+            int k = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+            fprintf(stderr, "[tailremote] steam: closing %s (%d process(es)) for %s\n", running, k, appid);
+            atomic_store(&g_launch_after_quit, true);
+            ok = true;
+        } else {
+            ok = tr_steam_launch_app(appid);
+        }
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
   if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
@@ -582,8 +613,24 @@ void tr_host_start_audio(tr_session_t *s) {
  * Big Picture, and take the virtual display away at once so the monitors come
  * back, like Moonlight does on quit. Skipped while the host itself stops (an
  * update must not kill a game) and while another viewer is still connected. */
+void tr_host_teardown_session_lost(tr_session_t *s) {
+    t_viewer_lost = true;
+    tr_host_teardown_session_resources(s);
+    t_viewer_lost = false;
+}
+
 void tr_host_game_session_left(tr_host_t *host) {
     if (!host) return;
+    if (t_viewer_lost) {
+        /* Remote Play parity: a viewer that vanished (Deck asleep, network drop) leaves its
+         * game running; it picks the game back up when it reconnects. */
+        bool active;
+        pthread_mutex_lock(&host->mu);
+        active = host->game_active;
+        pthread_mutex_unlock(&host->mu);
+        if (active) fprintf(stderr, "[tailremote] steam: viewer lost; game and Big Picture left running for its return\n");
+        return;
+    }
     bool others = false, stopping = false, wake = false;
     pthread_mutex_lock(&host->mu);
     if (!host->game_active) {

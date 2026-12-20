@@ -170,6 +170,8 @@ tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
 void tr_host_teardown_session_resources(tr_session_t *s);
 void tr_host_game_session_left(tr_host_t *host);
+/* Same teardown for a viewer that vanished: its game keeps running. */
+void tr_host_teardown_session_lost(tr_session_t *s);
 
 /* tr_host_offer.c */
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,

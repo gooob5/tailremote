@@ -283,7 +283,7 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
     pthread_mutex_unlock(&host->mu);
 
     for (int i = 0; i < dead_count; ++i) {
-        tr_host_teardown_session_resources(dead[i]);
+        tr_host_teardown_session_lost(dead[i]);
     }
     if (need_wake) {
         tr_host_wake_reaper(host);
