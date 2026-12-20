@@ -5,7 +5,6 @@ Documentation=https://github.com/LewisOrton/tailremote file:///usr/share/doc/tai
 # DBUS_SESSION_BUS_ADDRESS), which GNOME and KDE import into the user manager.
 After=graphical-session.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
-Requisite=graphical-session.target
 
 [Service]
 Type=simple
