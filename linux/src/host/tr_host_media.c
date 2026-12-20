@@ -225,7 +225,11 @@ static void *app_watch_thread(void *arg) {
  for (int i = 0; i < 7200 && !host->stopping; i++) {
   sleep(2);
   int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
-  if (n > 0) { seen = true; gone = 0; }
+  if (n > 0) {
+   if (!seen) { const char *m0 = "{\"type\":\"game-started\"}"; pthread_mutex_lock(&host->mu);
+    for (int k = 0; k < TR_MAX_SESSIONS; k++) { tr_session_t *o = host->sessions[k]; if (o && o->rtc) tailrtc_send_datachannel(o->rtc, m0, strlen(m0)); }
+    pthread_mutex_unlock(&host->mu); fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n"); }
+   seen = true; gone = 0; }
   else if (!seen && i >= 90) break;
   else if (seen && ++gone >= 3) {
    const char *msg = "{\"type\":\"game-ended\"}";

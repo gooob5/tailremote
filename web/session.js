@@ -407,6 +407,7 @@ export function initSession({
               receiveHostUpdate(msg.update);
               return;
             }
+            if (msg?.type === 'game-started' && current === session) { window.dispatchEvent(new Event('tailremote-game-started')); return; }
             if (msg?.type === 'game-ended' && current === session) { window.dispatchEvent(new Event('tailremote-game-ended')); return; }
             if (msg?.type === 'direction-switched') {
               directionSwitched();
