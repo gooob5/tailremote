@@ -112,7 +112,9 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "steamOnConnect", tr_settings_load_steam_on_connect());
     /* The host can make a virtual display the only output (GNOME), for a
      * viewer that asks for it (a Steam Deck), whatever the automatic setting. */
-    tr_jb_kv_bool(&jb, "virtualSolo", vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME);
+    /* Like Steam Remote Play: a Steam Deck streams the real monitors as they are;
+     * TailRemote never turns them off or changes their layout. */
+    tr_jb_kv_bool(&jb, "virtualSolo", false);
     tr_jb_kv_bool(&jb, "autoVirtualDisplay",
                   vdisp && tr_desktop_backend() == TR_DESKTOP_GNOME && tr_settings_load_auto_virtual_display());
     tr_jb_kv_str(&jb, "desktopBackend", tr_desktop_name(tr_desktop_backend()));
