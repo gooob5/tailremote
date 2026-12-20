@@ -16,7 +16,7 @@ Results recorded so far are in
 
 CI (`.github/workflows/ubuntu.yml`) runs the release build, ctest, the ASan
 unit tests, the package build, lintian and the lifecycle test. It runs on
-24.04 amd64 and arm64 and on 26.04 amd64 and arm64.
+24.04, 26.04 and 26.10, each on amd64 and arm64.
 
 ## 2. Unit and contract tests (ctest)
 

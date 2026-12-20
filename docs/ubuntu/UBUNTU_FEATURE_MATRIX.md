@@ -19,7 +19,8 @@ VM testing ran on arm64.
 GitHub Actions ran on amd64 and arm64 (run 50217500465):
 
 - Build, unit tests, ASan unit tests, `.deb`, lintian and package lifecycle
-  on 24.04 and 26.04, both architectures.
+  on 24.04, 26.04 and 26.10, both architectures. 26.10 has no live
+  desktop session run yet; the tables below cover 24.04 and 26.04.
 - The live 24.04 job on the amd64 runner: GNOME `test_gnome_live`, GNOME
   e2e 44/44, KWin X11 e2e 41/41 and GNOME-on-Xorg e2e 41/41.
 

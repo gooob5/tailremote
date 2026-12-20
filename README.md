@@ -58,7 +58,7 @@
 
 ## Quick Start
 
-**Ubuntu 24.04 / 26.04** (GNOME, KDE Plasma, X11; Intel/AMD or ARM) - paste into a terminal:
+**Ubuntu 24.04 / 26.04 / 26.10** (GNOME, KDE Plasma, X11; Intel/AMD or ARM) - paste into a terminal:
 
 ```sh
 curl -fsSL https://github.com/gooob5/tailremote/releases/latest/download/install-ubuntu.sh | bash
@@ -81,6 +81,7 @@ Or, if you prefer the traditional way:
 | **Omarchy** | Arch Linux · Hyprland (x86_64) | [Arch `.pkg.tar.zst`](https://github.com/LewisOrton/tailremote/releases/latest) (262 KB) · `pacman -U tailremote-*.pkg.tar.zst` |
 | **Ubuntu 24.04** | 24.04 LTS · GNOME, KDE Plasma, X11 | [tailremote-ubuntu24.04-amd64.deb](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu24.04-amd64.deb) (0.34 MB) · [arm64](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu24.04-arm64.deb) · `sudo apt install ./tailremote-*.deb` |
 | **Ubuntu 26.04** | 26.04 LTS · GNOME, KDE Plasma, X11 | [tailremote-ubuntu26.04-amd64.deb](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu26.04-amd64.deb) (0.34 MB) · [arm64](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu26.04-arm64.deb) · `sudo apt install ./tailremote-*.deb` |
+| **Ubuntu 26.10** | 26.10 · GNOME, KDE Plasma, X11 | [tailremote-ubuntu26.10-amd64.deb](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu26.10-amd64.deb) (0.34 MB) · [arm64](https://github.com/gooob5/tailremote/releases/latest/download/tailremote-ubuntu26.10-arm64.deb) · `sudo apt install ./tailremote-*.deb` |
 
 1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Omarchy (Arch Linux · Hyprland), install the `.pkg.tar.zst` package with `sudo pacman -U tailremote-*.pkg.tar.zst` and enable the user service with `systemctl --user enable --now tailremote-host.service`; on Ubuntu, run the one-line installer above as your normal user (or install the `.deb` with `sudo apt install ./tailremote-*.deb`, then `systemctl --user enable --now tailremote-host.service`; see the [Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
@@ -233,7 +234,7 @@ open ~/Applications/TailRemote.app
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
 
-# Ubuntu 24.04 / 26.04 (system OpenSSL 3; see docs/ubuntu/UBUNTU.md for dependencies)
+# Ubuntu 24.04 / 26.04 / 26.10 (system OpenSSL 3; see docs/ubuntu/UBUNTU.md for dependencies)
 cmake -S linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
 linux/packaging/ubuntu/build-deb.sh --out dist      # .deb package
 ```
@@ -246,7 +247,7 @@ See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`maco
 
 ## Philosophy
 
-On Linux, TailRemote runs on Omarchy (Hyprland) and on Ubuntu 24.04 / 26.04 with GNOME, KDE Plasma and X11 desktops ([Ubuntu guide](docs/ubuntu/UBUNTU.md)).
+On Linux, TailRemote runs on Omarchy (Hyprland) and on Ubuntu 24.04 / 26.04 / 26.10 with GNOME, KDE Plasma and X11 desktops ([Ubuntu guide](docs/ubuntu/UBUNTU.md)).
 
 > **This fork (gooob5/tailremote)** carries the Ubuntu port. Ubuntu packages and the installer are published in [this fork's releases](https://github.com/gooob5/tailremote/releases); macOS, Windows and Omarchy downloads come from [upstream](https://github.com/LewisOrton/tailremote). Ubuntu packages from 2.2.2 on update from this fork's releases: run `tailremote update` (or click Update in the panel). On 2.2.1, rerun the installer once.
 

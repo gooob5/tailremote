@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TailRemote installer for Ubuntu 24.04 / 26.04 (amd64, arm64).
+# TailRemote installer for Ubuntu 24.04 / 26.04 / 26.10 (amd64, arm64).
 #
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install-ubuntu.sh | bash
 #
@@ -42,7 +42,8 @@ PRETTY="$(. /etc/os-release && echo "${PRETTY_NAME:-unknown}")"
 case "$CODENAME" in
   noble)    REL=24.04 ;;
   resolute) REL=26.04 ;;
-  *) die "unsupported system '$PRETTY': TailRemote packages exist for Ubuntu 24.04 and 26.04 (and derivatives based on them)." ;;
+  stonking) REL=26.10 ;;
+  *) die "unsupported system '$PRETTY': TailRemote packages exist for Ubuntu 24.04, 26.04 and 26.10 (and derivatives based on them)." ;;
 esac
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in amd64|arm64) ;; *) die "unsupported architecture $ARCH (amd64 and arm64 only)" ;; esac

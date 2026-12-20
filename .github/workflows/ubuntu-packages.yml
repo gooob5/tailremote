@@ -1,7 +1,7 @@
 name: Ubuntu packages
 
 # Builds the Ubuntu .deb packages for a release: one per Ubuntu release and
-# architecture (library sonames differ between 24.04 and 26.04). Each package
+# architecture (library sonames differ between 24.04 and 26.04/26.10). Each package
 # is built, unit-tested (during dpkg-buildpackage), lintian-checked and run
 # through the install/upgrade/remove lifecycle before it is uploaded.
 #
@@ -46,6 +46,8 @@ jobs:
           - { release: '24.04', arch: arm64, runs-on: ubuntu-24.04-arm, container: '' }
           - { release: '26.04', arch: amd64, runs-on: ubuntu-24.04,     container: 'ubuntu:26.04' }
           - { release: '26.04', arch: arm64, runs-on: ubuntu-24.04-arm, container: 'ubuntu:26.04' }
+          - { release: '26.10', arch: amd64, runs-on: ubuntu-24.04,     container: 'ubuntu:26.10' }
+          - { release: '26.10', arch: arm64, runs-on: ubuntu-24.04-arm, container: 'ubuntu:26.10' }
     runs-on: ${{ matrix.runs-on }}
     container: ${{ matrix.container || null }}
     steps:
@@ -108,11 +110,11 @@ jobs:
           pattern: deb-*
           merge-multiple: true
           path: debs
-      - name: Check all four packages
+      - name: Check all six packages
         shell: bash
         run: |
           ls -l debs
-          [[ $(ls debs/*.deb | wc -l) -eq 4 ]] || { echo "::error::expected 4 packages"; exit 1; }
+          [[ $(ls debs/*.deb | wc -l) -eq 6 ]] || { echo "::error::expected 6 packages"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-ubuntu-debs
