@@ -66,3 +66,19 @@ export const launch =
   typeof location !== 'undefined'
     ? resolveLaunch(location.search, typeof sessionStorage !== 'undefined' ? sessionStorage : null)
     : parseLaunchParams('');
+
+// A Steam Deck viewer: a launcher asked for Steam or the Deck's size, or this
+// screen is the Deck's (1280x800). Chrome on a Deck reports no touch points, so
+// the screen size alone counts.
+export function isDeckViewer(launchParams, screenWidth, screenHeight) {
+  if (launchParams?.steam) return true;
+  if (launchParams?.res?.width === DECK.width && launchParams.res.height === DECK.height) return true;
+  const w = Math.max(screenWidth || 0, screenHeight || 0);
+  const h = Math.min(screenWidth || 0, screenHeight || 0);
+  return w === DECK.width && h === DECK.height;
+}
+
+// The size of the virtual display made for a Deck viewer.
+export function deckDisplaySize(launchParams) {
+  return launchParams?.res ? { ...launchParams.res } : { ...DECK };
+}

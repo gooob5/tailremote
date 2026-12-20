@@ -1,5 +1,6 @@
 #include "tr_steam.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -117,6 +118,8 @@ static uint64_t mono_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+static bool spawn_detached(const char *const *argv);
+
 bool tr_steam_launch_bigpicture(void) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     static uint64_t last_ms;
@@ -137,6 +140,10 @@ bool tr_steam_launch_bigpicture(void) {
     last_ms = now;
     pthread_mutex_unlock(&mu);
 
+    return spawn_detached(argv);
+}
+
+static bool spawn_detached(const char *const *argv) {
     /* Double fork: the host never has to reap Steam, and Steam outlives it. */
     pid_t pid = fork();
     if (pid < 0) return false;
@@ -157,6 +164,78 @@ bool tr_steam_launch_bigpicture(void) {
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    fprintf(stderr, "[tailremote] steam: opening Big Picture via %s\n", argv[0]);
+    int last = 0;
+    while (argv[last + 1]) last++;
+    fprintf(stderr, "[tailremote] steam: ran %s %s\n", argv[0], argv[last]);
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool tr_steam_running_in(const char *proc_dir) {
+    DIR *d = opendir(proc_dir);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *e;
+    while (!found && (e = readdir(d)) != NULL) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s/comm", proc_dir, e->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        char comm[32] = {0};
+        if (fgets(comm, sizeof(comm), f)) {
+            comm[strcspn(comm, "\n")] = 0;
+            found = strcmp(comm, "steam") == 0;
+        }
+        fclose(f);
+    }
+    closedir(d);
+    return found;
+}
+
+bool tr_steam_running(void) { return tr_steam_running_in("/proc"); }
+
+int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max) {
+    DIR *d = opendir(proc_dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        long pid = strtol(e->d_name, NULL, 10);
+        if (pid <= 1 || pid == (long)getpid()) continue;
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s/environ", proc_dir, e->d_name);
+        FILE *f = fopen(path, "r"); /* only readable for this user's own processes */
+        if (!f) continue;
+        char buf[8192];
+        size_t len = fread(buf, 1, sizeof(buf), f);
+        fclose(f);
+        bool game = false;
+        for (size_t i = 0; i < len;) {
+            const char *v = buf + i;
+            size_t vl = strnlen(v, len - i);
+            if (strncmp(v, "SteamGameId=", 12) == 0 && v[12] != '\0' && strcmp(v + 12, "0") != 0) game = true;
+            i += vl + 1;
+        }
+        if (!game) continue;
+        if (sig > 0 && kill((pid_t)pid, sig) != 0) continue;
+        if (pids_out && n < max) pids_out[n] = (int)pid;
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+int tr_steam_close_session(void) {
+    int n = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+    char exe[512];
+    const char *argv[6];
+    tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));
+    int argc = tr_steam_command(kind, exe, argv);
+    if (argc > 0) {
+        argv[argc - 1] = "steam://close/bigpicture";
+        (void)spawn_detached(argv);
+    }
+    fprintf(stderr, "[tailremote] steam: viewer left; asked %d game process(es) and Big Picture to close\n", n);
+    return n;
 }

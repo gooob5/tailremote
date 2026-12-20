@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_steam.h"
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
 #include "transfer_pacer.h"
@@ -406,6 +407,35 @@ void tr_host_start_audio(tr_session_t *s) {
     if (s->audio) tr_audio_start(s->audio);
 }
 
+/* The last viewer of a Steam Big Picture session is gone: close the game and
+ * Big Picture, and take the virtual display away at once so the monitors come
+ * back, like Moonlight does on quit. Skipped while the host itself stops (an
+ * update must not kill a game) and while another viewer is still connected. */
+void tr_host_game_session_left(tr_host_t *host) {
+    if (!host) return;
+    bool others = false, stopping = false, wake = false;
+    pthread_mutex_lock(&host->mu);
+    if (!host->game_active) {
+        pthread_mutex_unlock(&host->mu);
+        return;
+    }
+    stopping = host->stopping;
+    others = host->pending_offers > 0;
+    for (int i = 0; i < TR_MAX_SESSIONS && !others; ++i) {
+        if (host->sessions[i]) others = true;
+    }
+    if (!stopping && !others) {
+        host->game_active = false;
+        host->vdisp_fast_cleanup = true;
+        host->vdisp_lease_until_ms = 0;
+        wake = tr_host_update_idle_state_locked(host);
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (stopping || others) return;
+    (void)tr_steam_close_session();
+    if (wake) tr_host_wake_reaper(host);
+}
+
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
     atomic_store(&s->tearing_down, true);
@@ -446,5 +476,6 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
     }
     pthread_mutex_unlock(&s->media_mu);
     pthread_mutex_destroy(&s->media_mu);
+    tr_host_game_session_left(s->host);
     free(s);
 }

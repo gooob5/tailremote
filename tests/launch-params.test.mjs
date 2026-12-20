@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLaunchParams, resolveLaunch, gameMaxSize } from '../web/launch-params.js';
+import { parseLaunchParams, resolveLaunch, gameMaxSize, isDeckViewer, deckDisplaySize } from '../web/launch-params.js';
 import { createJitterBufferController } from '../web/codec.js';
 
 test('launch parameters: game mode, steam and resolution', () => {
@@ -122,4 +122,15 @@ test('exit chord inputs: Deck raw report bits and standard-mapping pads', () => 
   assert.deepEqual(padSelectStart(pad), { select: true, start: true });
   assert.deepEqual(padSelectStart({ ...pad, mapping: '' }), { select: false, start: false });
   assert.deepEqual(padSelectStart(null), { select: false, start: false });
+});
+
+test('Deck viewer detection and its display size', () => {
+  assert.equal(isDeckViewer(parseLaunchParams('?steam=1'), 1920, 1080), true);
+  assert.equal(isDeckViewer(parseLaunchParams('?mode=game&res=deck'), 1920, 1080), true);
+  assert.equal(isDeckViewer(parseLaunchParams('?mode=game&res=1920x1080'), 1920, 1080), false);
+  assert.equal(isDeckViewer(parseLaunchParams(''), 1280, 800), true); // the Deck's own screen, plain HCPC
+  assert.equal(isDeckViewer(parseLaunchParams(''), 800, 1280), true);
+  assert.equal(isDeckViewer(parseLaunchParams(''), 1920, 1080), false);
+  assert.deepEqual(deckDisplaySize(parseLaunchParams('?steam=1')), { width: 1280, height: 800 });
+  assert.deepEqual(deckDisplaySize(parseLaunchParams('?res=1600x900')), { width: 1600, height: 900 });
 });

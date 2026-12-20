@@ -392,6 +392,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
         bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
         int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
+        bool solo = tr_jv_bool(tr_jv_get(body, "solo"), false);
         tr_json_free(body);
 
         if (w < 320 || w > 7680 || h < 240 || h > 4320) {
@@ -404,7 +405,9 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
         char out_name[64] = {0};
         pthread_mutex_lock(&host->vdisp_mu);
+        tr_capture_headless_solo(solo);
         int ensure_rc = tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name));
+        tr_capture_headless_solo(false);
         if (ensure_rc != 0) {
             pthread_mutex_unlock(&host->vdisp_mu);
             tailhttp_send_error(conn, 500, "Could not create headless virtual display.", NULL, false);
@@ -477,6 +480,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
             bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
             int refresh = virtual_refresh_hz(tr_jv_get(body, "refreshHz"));
+            bool solo = tr_jv_bool(tr_jv_get(body, "solo"), false);
             tr_json_free(body);
 
             if (w < 320 || w > 7680 || h < 240 || h > 4320) {
@@ -489,7 +493,10 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
             char out_name[64] = {0};
             pthread_mutex_lock(&host->vdisp_mu);
-            if (tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name)) != 0) {
+            tr_capture_headless_solo(solo);
+            int mode_rc = tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name));
+            tr_capture_headless_solo(false);
+            if (mode_rc != 0) {
                 pthread_mutex_unlock(&host->vdisp_mu);
                 tailhttp_send_error(conn, 422, "Could not apply display mode.", NULL, false);
                 return;

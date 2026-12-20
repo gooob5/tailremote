@@ -92,6 +92,8 @@ struct tr_host {
     bool dynamic_headless;
     uint64_t idle_since_ms;
     uint64_t vdisp_lease_until_ms;
+    bool game_active; /* guarded by mu: a viewer opened Steam Big Picture; the last viewer leaving closes it */
+    bool vdisp_fast_cleanup; /* guarded by mu: remove the virtual display without the usual wait */
     bool serve_started;
     bool serve_owned;
 
@@ -167,6 +169,7 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
 void tr_host_teardown_session_resources(tr_session_t *s);
+void tr_host_game_session_left(tr_host_t *host);
 
 /* tr_host_offer.c */
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,

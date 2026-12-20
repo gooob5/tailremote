@@ -468,6 +468,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     /* Steam Big Picture for the first viewer only: a second viewer, or a
      * reload, must not pull a running game back to the menu. */
     if (published && others_active == 0 && (launch_steam || tr_settings_load_steam_on_connect())) {
+        pthread_mutex_lock(&host->mu);
+        host->game_active = true; /* kept across the viewer switching to its own display */
+        pthread_mutex_unlock(&host->mu);
         (void)tr_steam_launch_bigpicture();
     }
 

@@ -18,6 +18,8 @@
 
 #define TR_SESSION_CONNECT_TIMEOUT_MS 30000ULL
 #define TR_SESSION_REAP_DISCONN_MS    5000ULL
+/* A game session (Steam Big Picture) that drops is over quickly, as in Moonlight. */
+#define TR_GAME_REAP_DISCONN_MS       2000ULL
 #define TR_IDLE_VDISP_CLEANUP_MS      3000ULL
 /* While the real monitors are off for the virtual display, give a viewer
  * that reloads or reconnects time to come back before they turn on again. */
@@ -263,7 +265,7 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
         uint64_t disc = atomic_load(&s->disconnected_ms);
         bool expired = false;
         if (disc > 0) {
-            expired = (now >= disc && (now - disc) >= TR_SESSION_REAP_DISCONN_MS);
+            expired = (now >= disc && (now - disc) >= (host->game_active ? TR_GAME_REAP_DISCONN_MS : TR_SESSION_REAP_DISCONN_MS));
         } else {
             expired = (now >= s->created_ms && (now - s->created_ms) >= TR_SESSION_CONNECT_TIMEOUT_MS);
         }
@@ -400,17 +402,21 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
             host->idle_since_ms = now;
         } else if (now >= host->idle_since_ms &&
                    (now - host->idle_since_ms) >=
-                       (tr_mutter_display_saved() ? TR_IDLE_VDISP_SOLO_CLEANUP_MS : TR_IDLE_VDISP_CLEANUP_MS)) {
+                       (host->vdisp_fast_cleanup ? 0
+                        : tr_mutter_display_saved() ? TR_IDLE_VDISP_SOLO_CLEANUP_MS : TR_IDLE_VDISP_CLEANUP_MS)) {
             snprintf(vdisp, sizeof(vdisp), "%s", host->headless_name);
             host->headless_name[0] = '\0';
             host->dynamic_headless = false;
             host->idle_since_ms = 0;
             host->vdisp_lease_until_ms = 0;
+            host->vdisp_fast_cleanup = false;
         }
     } else {
         host->idle_since_ms = 0;
         host->vdisp_lease_until_ms = 0;
+        host->vdisp_fast_cleanup = false;
     }
+    if (any_active) host->vdisp_fast_cleanup = false;
     pthread_mutex_unlock(&host->mu);
 
     if (vdisp[0]) {

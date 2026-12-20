@@ -11,6 +11,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <stdatomic.h>
+
+static atomic_bool g_solo_request;
+void tr_capture_headless_solo(bool on) { atomic_store(&g_solo_request, on); }
+bool tr_capture_headless_solo_requested(void) { return atomic_load(&g_solo_request); }
 
 enum {
     TR_HYPRCTL_TIMEOUT_MS = 2000,
