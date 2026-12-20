@@ -16,7 +16,10 @@ it runs in:
 | KDE Plasma on X11, Xfce, MATE, LXQt, other Xorg sessions | `x11` | MIT-SHM + XDamage capture, XTEST input, ICCCM clipboard |
 | Hyprland / wlroots compositors | `hyprland` (original) | wlr-screencopy, wlr virtual input, wl-clipboard |
 
-Supported releases are Ubuntu 24.04 LTS and 26.04 LTS, on amd64 and arm64.
+Supported releases are Ubuntu 24.04 LTS, 26.04 LTS and 26.10, on amd64 and arm64.
+26.10 is an interim release: its packages are built and tested in CI
+(build, unit tests, lintian, package lifecycle); the live desktop sessions
+were verified on 24.04 and 26.04 only.
 [UBUNTU_FEATURE_MATRIX.md](UBUNTU_FEATURE_MATRIX.md) lists what was verified
 on each release and desktop, and what was not.
 
@@ -30,7 +33,7 @@ curl -fsSL https://github.com/gooob5/tailremote/releases/latest/download/install
 
 The installer does the following:
 
-- Picks the package for your Ubuntu release (24.04 or 26.04, including
+- Picks the package for your Ubuntu release (24.04, 26.04 or 26.10, including
   derivatives based on them) and architecture (amd64 or arm64).
 - Verifies the package against the release's `SHA256SUMS.txt`.
 - Installs it with apt, so dependencies resolve. This is the only step that
@@ -85,7 +88,7 @@ The package also recommends the following, which apt installs by default:
 
 | Package | Needed for |
 |---|---|
-| `libopenh264-7` (24.04) / `libopenh264-8` (26.04) | Software H.264 when no hardware encoder works (loaded at run time) |
+| `libopenh264-7` (24.04) / `libopenh264-8` (26.04, 26.10) | Software H.264 when no hardware encoder works (loaded at run time) |
 | `libva2`, `libva-drm2`, `libgbm1` | VA-API hardware encoding (Intel/AMD) |
 | `pipewire` | Screen capture streams and audio |
 | `wl-clipboard` | Clipboard on KDE Plasma Wayland and other non-GNOME Wayland sessions |
@@ -393,7 +396,7 @@ The host tries hardware encoders first and falls back to software:
    the active-seat ACL.
 2. **NVENC** (NVIDIA): needs the proprietary driver (`libnvidia-encode`).
 3. **OpenH264**: Cisco's software H.264, loaded at run time from the Ubuntu
-   package (`libopenh264.so.7` on 24.04, `.so.8` on 26.04).
+   package (`libopenh264.so.7` on 24.04, `.so.8` on 26.04 and 26.10).
 
 `tailremote status` shows which encoder a session uses. To check VA-API, run
 `vainfo` (package `vainfo`).
