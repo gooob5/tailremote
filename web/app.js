@@ -661,7 +661,9 @@ function startViewer() {
   });
   // Exit: end the stream cleanly, then back to the launcher (?return=URL) or close.
   const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
-  window.trPanel = { exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname }) };
+  window.trPanel = { exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
+  let launchedApp = '';
+  window.addEventListener('tailremote-game-ended', () => { if (launchedApp) exitViewer(); });
   const exitViewer = () => {
     if (game?.isActive()) $('gameButton').click(); // gives back mouse and keyboard
     document.exitPointerLock?.();

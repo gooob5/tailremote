@@ -170,6 +170,17 @@ static bool spawn_detached(const char *const *argv) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+bool tr_steam_launch_app(const char *appid) {
+ if (!appid || !appid[0] || strlen(appid) > 20) return false;
+ for (const char *p = appid; *p; p++) if (*p < '0' || *p > '9') return false;
+ char exe[512], url[64]; const char *argv[6];
+ tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));
+ int argc = tr_steam_command(kind, exe, argv);
+ if (argc <= 0) return false;
+ snprintf(url, sizeof(url), "steam://rungameid/%s", appid);
+ argv[argc - 1] = url;
+ return spawn_detached(argv);
+}
 bool tr_steam_running_in(const char *proc_dir) {
     DIR *d = opendir(proc_dir);
     if (!d) return false;

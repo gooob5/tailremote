@@ -59,6 +59,7 @@ bool tr_steam_launch_bigpicture(void);
  * and it also sends steam://close/bigpicture. */
 int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max);
 int tr_steam_close_session(void);
+bool tr_steam_launch_app(const char *appid);
 
 #ifdef __cplusplus
 }

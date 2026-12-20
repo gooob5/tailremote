@@ -5,6 +5,7 @@
 #include "transfer_pacer.h"
 
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -218,6 +219,26 @@ static size_t hex_decode(const char *hex, uint8_t *out, size_t cap) {
     return n / 2;
 }
 
+static atomic_bool g_app_watch;
+static void *app_watch_thread(void *arg) {
+ tr_host_t *host = (tr_host_t *)arg; bool seen = false; int gone = 0;
+ for (int i = 0; i < 7200 && !host->stopping; i++) {
+  sleep(2);
+  int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
+  if (n > 0) { seen = true; gone = 0; }
+  else if (!seen && i >= 90) break;
+  else if (seen && ++gone >= 3) {
+   const char *msg = "{\"type\":\"game-ended\"}";
+   pthread_mutex_lock(&host->mu);
+   for (int k = 0; k < TR_MAX_SESSIONS; k++) { tr_session_t *o = host->sessions[k]; if (o && o->rtc) tailrtc_send_datachannel(o->rtc, msg, strlen(msg)); }
+   pthread_mutex_unlock(&host->mu);
+   fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
+   break;
+  }
+ }
+ atomic_store(&g_app_watch, false);
+ return NULL;
+}
 static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_jv_t *root = tr_json_parse(data, len);
     if (!tr_jv_is_obj(root)) {
@@ -262,7 +283,12 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     } else if (strcmp(type, "steamdeck-off") == 0) {
         tr_steamdeck_destroy(s->steamdeck);
         s->steamdeck = NULL;
-    } else if (strcmp(type, "steam-close-game") == 0) {
+    } else if (strcmp(type, "steam-launch-app") == 0) {
+  const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
+  bool ok = tr_steam_launch_app(appid);
+  fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
+  if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
+ } else if (strcmp(type, "steam-close-game") == 0) {
         int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
         fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
     } else if (strcmp(type, "gamepad-off") == 0) {
