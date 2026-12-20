@@ -262,6 +262,9 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     } else if (strcmp(type, "steamdeck-off") == 0) {
         tr_steamdeck_destroy(s->steamdeck);
         s->steamdeck = NULL;
+    } else if (strcmp(type, "steam-close-game") == 0) {
+        int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
+        fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
     } else if (strcmp(type, "gamepad-off") == 0) {
         int64_t idx = tr_jv_i64(tr_jv_get(root, "index"), -1);
         if (idx >= 0 && idx < TR_GAMEPAD_MAX) tr_gamepads_remove(s->gamepads, (unsigned)idx);
@@ -390,7 +393,7 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s) {
     rcfg.on_datachannel_message = on_rtc_datachannel_message;
     rcfg.max_bitrate_bps = s->max_bitrate_bps;
     rcfg.min_bitrate_bps = 300000u;
-    rcfg.mtu = 1200;
+    rcfg.mtu = 1200; rcfg.consent_timeout_ms = s->quick_leave ? 10000u : 0u;
     rcfg.tailscale_only = (!s->direct && !s->host->cfg.allow_local_offer) ? 1 : 0;
 
     return tailrtc_create(&rcfg);

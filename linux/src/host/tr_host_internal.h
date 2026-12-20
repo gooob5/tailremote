@@ -41,7 +41,7 @@ typedef struct tr_session {
     char owner[64];
     char display_id[64];
     char host_ip[64];
-    bool direct;
+    bool direct; bool quick_leave;
     int fps;
     uint32_t max_bitrate_bps;
     bool show_cursor;

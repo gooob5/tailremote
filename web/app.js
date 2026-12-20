@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
-import { installGameInput } from './game-input.js';
+import { installGameInput } from './game-input.js'; import { createDeskPad } from './deck-pad.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
@@ -661,6 +661,7 @@ function startViewer() {
   });
   // Exit: end the stream cleanly, then back to the launcher (?return=URL) or close.
   const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
+  window.trPanel = { exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname }) };
   const exitViewer = () => {
     if (game?.isActive()) $('gameButton').click(); // gives back mouse and keyboard
     document.exitPointerLock?.();
@@ -696,7 +697,7 @@ function startViewer() {
   game = installGameInput({
     stage,
     skipPad: (pad) => deck?.isActive() && isDeckPad(pad),
-    onPadButtons: padButtons,
+    desktopPad: deckViewer && !launch.steam ? createDeskPad((d) => current?.sendInput(d) ?? false) : null, onPadButtons: padButtons,
     button: $('gameButton'),
     send: (data) => current?.sendInput(data) ?? false,
     getHost,

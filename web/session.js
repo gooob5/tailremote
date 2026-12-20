@@ -1,7 +1,7 @@
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
-import { gameMaxSize, launch } from './launch-params.js';
+import { gameMaxSize, isDeckViewer, launch } from './launch-params.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
 import {
@@ -673,7 +673,7 @@ export function initSession({
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
-      if (launch.game) request.lowLatency = true;
+      if (launch.game) request.lowLatency = true; if (isDeckViewer(launch, screen.width, screen.height)) request.quickLeave = true;
       // Big Picture is asked for once per page load; the host only opens it for the first viewer.
       if (launch.steam && !steamAsked) {
         request.launchSteam = true;

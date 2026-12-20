@@ -621,7 +621,7 @@ static void *io_thread_main(void *arg)
         if (atomic_load_explicit(&rtc->connected, memory_order_relaxed) &&
             rtc->last_consent_ms > 0 &&
             now > rtc->last_consent_ms &&
-            (now - rtc->last_consent_ms) > 30000ULL) {
+            (now - rtc->last_consent_ms) > (rtc->config.consent_timeout_ms ? (uint64_t)rtc->config.consent_timeout_ms : 30000ULL)) {
             notify_disconnected_once(rtc);
             if (atomic_load_explicit(&rtc->stop_flag, memory_order_acquire)) {
                 break;

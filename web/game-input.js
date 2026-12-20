@@ -31,7 +31,7 @@ export function padState(pad) {
 const sameState = (a, b) =>
   a && b && a.buttons === b.buttons && a.lt === b.lt && a.rt === b.rt && a.axes.every((v, i) => v === b.axes[i]);
 
-export function installGameInput({ stage, button, send, getHost, setHostCursor, skipPad, onPadButtons, onActiveChange, win = window, doc = document }) {
+export function installGameInput({ stage, button, send, getHost, setHostCursor, skipPad, desktopPad, onPadButtons, onActiveChange, win = window, doc = document }) {
   let armed = false;
   let held = 0; // mouse buttons held under pointer lock (bit per button)
   const locked = () => doc.pointerLockElement === stage;
@@ -150,7 +150,7 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
   // ---- Gamepads ----
   const slots = new Map(); // browser pad index -> host slot 0..3
   const last = new Map(); // slot -> { state, at }
-  let pollTimer = 0;
+  let pollTimer = 0; let guideUntil = 0;
 
   function slotFor(index) {
     if (slots.has(index)) return slots.get(index);
@@ -178,14 +178,14 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
       }
       onPadButtons(select, start, now);
     }
-    if (!getHost()?.gamepads) return;
+    if (desktopPad) { for (const p of pads) if (p?.connected && p.mapping === 'standard') desktopPad(p, now); return; } if (!getHost()?.gamepads) return;
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
       // The Steam Deck's own controls go raw through WebHID when that is on.
       if (skipPad?.(pad)) continue;
       const slot = slotFor(pad.index);
       if (slot < 0) continue;
-      const state = padState(pad);
+      const state = padState(pad); if ((state.buttons & 0xc00) === 0xc00) state.buttons = (state.buttons & ~0xc00) | 0x10000; if (now < guideUntil) state.buttons |= 0x10000;
       const prev = last.get(slot);
       if (prev && sameState(prev.state, state) && now - prev.at < PAD_HEARTBEAT_MS) continue;
       if (send({ type: 'gamepad', index: slot, ...state }) !== false) last.set(slot, { state, at: now });
@@ -224,6 +224,6 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
       last.clear();
       ensurePolling();
     },
-    isActive: () => armed,
+    isActive: () => armed, pulseGuide() { guideUntil = performance.now() + 250; ensurePolling(); },
   };
 }

@@ -976,6 +976,9 @@ int tr_mutter_virtual_ensure(const char *name, int width, int height, int fps) {
         }
     }
     snprintf(s->connector, sizeof(s->connector), "%s", v->connector);
+    pthread_mutex_lock(&s->mu);
+    if (s->stream_w <= 0 || s->stream_h <= 0) { s->stream_w = width; s->stream_h = height; }
+    pthread_mutex_unlock(&s->mu);
     tr_mutter_registry_put(name, s);
     pthread_mutex_unlock(&g_virt_mu);
     if (!v->connector[0]) {
@@ -1498,6 +1501,11 @@ int tr_mutter_display_solo(const char *virtual_name, double want_scale) {
             }
         }
         usleep(100000);
+    }
+    if (r >= 0) {
+        sd_bus_set_property(bus, DC_BUS, DC_PATH, DC_IFACE, "PowerSaveMode", NULL, "i", 3);
+        usleep(300000);
+        sd_bus_set_property(bus, DC_BUS, DC_PATH, DC_IFACE, "PowerSaveMode", NULL, "i", 0);
     }
     free(st);
     sd_bus_flush_close_unref(bus);

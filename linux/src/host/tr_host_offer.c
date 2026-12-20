@@ -182,7 +182,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
     /* Game streaming (launch parameters mode=game, steam=1). */
     bool low_latency = tr_jv_bool(tr_jv_get(body, "lowLatency"), false);
-    bool launch_steam = tr_jv_bool(tr_jv_get(body, "launchSteam"), false);
+    bool launch_steam = tr_jv_bool(tr_jv_get(body, "launchSteam"), false); bool quick_leave = tr_jv_bool(tr_jv_get(body, "quickLeave"), false) || low_latency || launch_steam;
     const char *codec_req = tr_jv_str(tr_jv_get(body, "codec"), "");
     const char *pref_codec = tr_jv_str(tr_jv_get(body, "preferredCodec"), "");
     int hevc_level = 0;
@@ -339,7 +339,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     snprintf(s->owner, sizeof(s->owner), "%s", owner);
     snprintf(s->display_id, sizeof(s->display_id), "%s", display_id);
     snprintf(s->host_ip, sizeof(s->host_ip), "%s", host_ips[0]);
-    s->direct = is_direct_req;
+    s->direct = is_direct_req; s->quick_leave = quick_leave;
     s->fps = fps;
     s->max_bitrate_bps = max_bps;
     /* Game streaming starts higher: fast motion at a handheld's resolution
