@@ -5,6 +5,8 @@
 #include "transfer_pacer.h"
 
 #include <stdio.h>
+#include <signal.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -275,6 +277,28 @@ static int app_install_state(const char *appid, long long *done, long long *tota
 }
 /* A viewer started a game from the Deck's library: say when it's missing, downloading
  * (installs on HCPC first, then starts it), running and done, as Remote Play does. */
+static atomic_bool g_launch_cancel;
+/* Steam's Vulkan shader pre-processing runs fossilize_replay; sig 0 only counts. */
+static int shader_procs(int sig) {
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    struct dirent *e;
+    int n = 0;
+    char p[300], c[64];
+    while ((e = readdir(d))) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        snprintf(p, sizeof(p), "/proc/%s/comm", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fgets(c, sizeof(c), f) && strncmp(c, "fossilize_repla", 15) == 0) {
+            n++;
+            if (sig) kill((pid_t)atoi(e->d_name), sig);
+        }
+        fclose(f);
+    }
+    closedir(d);
+    return n;
+}
 static void *app_watch_thread(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     char appid[24], msg[200];
@@ -282,7 +306,9 @@ static void *app_watch_thread(void *arg) {
     long long done = 0, total = 0;
     int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
     bool waiting = st != 1, seen = false;
-    int gone = 0;
+    int gone = 0, cancel_ticks = 0;
+    bool shaders = false;
+    atomic_store(&g_launch_cancel, false);
     fprintf(stderr, "[tailremote] steam: app %s install state %d\n", appid, st);
     for (int i = 0; i < 7200 && !host->stopping; i++) {
         if (waiting) {
@@ -309,6 +335,29 @@ static void *app_watch_thread(void *arg) {
             continue;
         }
         sleep(2);
+        if (atomic_load(&g_launch_cancel) && !seen) {
+            /* Exit pressed while Steam was still getting the game ready: stop that too. */
+            int k = shader_procs(SIGTERM);
+            int gm = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+            if (k || gm || cancel_ticks == 0)
+                fprintf(stderr, "[tailremote] steam: launch of %s cancelled (shaders %d, game %d)\n", appid, k, gm);
+            if (++cancel_ticks >= 45) break;
+            continue;
+        }
+        int sp = seen ? 0 : shader_procs(0);
+        if (sp > 0 && !shaders) {
+            shaders = true;
+            watch_send(host, "{\"type\":\"game-state\",\"state\":\"shaders\"}");
+            fprintf(stderr, "[tailremote] steam: processing Vulkan shaders for %s\n", appid);
+        } else if (sp == 0 && shaders) {
+            shaders = false;
+            watch_send(host, "{\"type\":\"game-state\",\"state\":\"launching\"}");
+            fprintf(stderr, "[tailremote] steam: shaders done for %s\n", appid);
+        }
+        if (sp > 0) {
+            i = 0;
+            continue;
+        }
         int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
         if (n > 0) {
             if (!seen) {
@@ -379,6 +428,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
   if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
  } else if (strcmp(type, "steam-close-game") == 0) {
+        if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
         int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
         fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
     } else if (strcmp(type, "gamepad-off") == 0) {
