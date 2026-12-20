@@ -278,7 +278,7 @@ static int app_install_state(const char *appid, long long *done, long long *tota
     return 0;
 }
 /* A viewer started a game from the Deck's library: say when it's missing, downloading
- * (installs on HCPC first, then starts it), running and done, as Remote Play does. */
+ * (installs on the host first, then starts it), running and done, as Remote Play does. */
 static atomic_bool g_launch_cancel;
 /* Steam's Vulkan shader pre-processing runs fossilize_replay; sig 0 only counts. */
 static int shader_procs(int sig) {
@@ -302,9 +302,9 @@ static int shader_procs(int sig) {
     return n;
 }
 static void task_send(void *h, const char *m) { watch_send((tr_host_t *)h, m); }
-/* Busy: the viewer chose to quit HCPC's running game for its own; start it once that one has gone. */
+/* Busy: the viewer chose to quit the host's running game for its own; start it once that one has gone. */
 static atomic_bool g_launch_after_quit;
-static atomic_bool g_viewer_started; /* a viewer started the game HCPC runs */
+static atomic_bool g_viewer_started; /* a viewer started the game the host runs */
 /* Each launch from a viewer gets a new watch generation: an older watch (and its cancel)
  * stops as soon as a newer launch starts, so it can never touch the new game. */
 static atomic_int g_watch_gen;
@@ -356,6 +356,21 @@ static bool trsteam_run(const char *verb, const char *appid, char *out, size_t c
     if (out && cap) snprintf(out, cap, "%s", tmp);
     return tmp[0] == '{';
 }
+/* An app the host starts itself (~/.config/tailremote/native-apps), not through Steam. */
+static bool is_native_app(const char *appid) {
+    const char *home = getenv("HOME");
+    char path[512], line[1024];
+    size_t al = strlen(appid);
+    if (!home || !al) return false;
+    snprintf(path, sizeof(path), "%s/.config/tailremote/native-apps", home);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    bool hit = false;
+    while (!hit && fgets(line, sizeof(line), f))
+        hit = strncmp(line, appid, al) == 0 && (line[al] == ' ' || line[al] == '\t');
+    fclose(f);
+    return hit;
+}
 static void *app_watch_thread(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     char appid[24], msg[200];
@@ -367,12 +382,14 @@ static void *app_watch_thread(void *arg) {
     time_t started_at = 0;
     long long done = 0, total = 0;
     int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
+    if (is_native_app(appid)) st = 1; /* no Steam install record: it's ready */
     bool waiting = st != 1, seen = false;
     int gone = 0, cancel_ticks = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
+    atomic_store(&g_steam_waiting, false);
     if (st == 0 && trsteam_run("status", appid, sst, sizeof(sst)) && strstr(sst, "\"installed\":true")) {
-        /* No manifest found where we looked, but HCPC's Steam says it's installed: trust Steam. */
+        /* No manifest found where we looked, but the host's Steam says it's installed: trust Steam. */
         fprintf(stderr, "[tailremote] steam: app %s has no manifest in the libraries read, but Steam says installed\n", appid);
         st = 1;
         waiting = false;
@@ -440,6 +457,8 @@ static void *app_watch_thread(void *arg) {
             i = 0;
             continue;
         }
+        /* A launch question waits on the user: no time limit while it's open, as with Remote Play. */
+        if (!seen && atomic_load(&g_steam_waiting)) i = 0;
         int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
         if (n > 0) {
             if (!seen) {
@@ -461,6 +480,12 @@ static void *app_watch_thread(void *arg) {
             fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
             break;
         }
+    }
+    if (!seen && !atomic_load(&g_launch_cancel)) {
+        /* The game never started: drop Steam's unanswered launch question (launch option, EULA),
+         * or Steam ignores every later start of this game. */
+        if (trsteam_run("cancel", appid, NULL, 0))
+            fprintf(stderr, "[tailremote] steam: cancelled the unanswered launch of %s\n", appid);
     }
     atomic_store(task_run, false);
     if (watch_current(gen)) atomic_store(&g_app_watch, false);
@@ -513,7 +538,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         s->steamdeck = NULL;
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
-        /* Remote Play parity: HCPC already running another game -> ask the viewer (busy);
+        /* Remote Play parity: the host already running another game -> ask the viewer (busy);
          * the same game -> stream it; force -> quit that one, then start this one. */
         char running[24] = "";
         bool force = tr_jv_bool(tr_jv_get(root, "force"), false);
@@ -523,7 +548,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             char m[200];
             snprintf(m, sizeof(m), "{\"type\":\"game-state\",\"state\":\"busy\",\"running\":\"%s\"}", running);
             if (s->rtc) tailrtc_send_datachannel(s->rtc, m, strlen(m));
-            fprintf(stderr, "[tailremote] steam: app %s asked for, but HCPC is running %s; asked the viewer\n", appid, running);
+            fprintf(stderr, "[tailremote] steam: app %s asked for, but the host is running %s; asked the viewer\n", appid, running);
             ok = false;
         } else if (running[0] && strcmp(running, appid) == 0) {
             ok = true; /* already running: the watch reports it at once */
@@ -550,7 +575,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
     } else if (strcmp(type, "steam-prompt-answer") == 0) {
         /* The Steam Deck answered Steam's launch question in its own dialog: apply it on
-         * HCPC's Steam (trsteam.py, local debug port). Only known answers, plain words. */
+         * the host's Steam (trsteam.py, local debug port). Only known answers, plain words. */
         const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
         const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
         const char *kind = tr_jv_str(tr_jv_get(root, "kind"), "");
@@ -773,7 +798,7 @@ void tr_host_game_session_left(tr_host_t *host) {
     if (stopping || others) return;
     char running[24] = "";
     if (!atomic_exchange(&g_viewer_started, false) && tr_steam_running_appid(running, sizeof(running))) {
-        fprintf(stderr, "[tailremote] steam: viewer left without starting a game; HCPC's game %s left running\n", running);
+        fprintf(stderr, "[tailremote] steam: viewer left without starting a game; the host's game %s left running\n", running);
         if (wake) tr_host_wake_reaper(host);
         return;
     }

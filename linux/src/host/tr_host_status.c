@@ -17,6 +17,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* Off when ~/.config/tailremote/no-steamdeck exists; needs a writable /dev/uhid. */
+static bool steamdeck_enabled(void) {
+    const char *home = getenv("HOME");
+    char path[512];
+    if (home) {
+        snprintf(path, sizeof(path), "%s/.config/tailremote/no-steamdeck", home);
+        if (access(path, F_OK) == 0) return false;
+    }
+    return tr_steamdeck_available();
+}
+
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
     tr_jb_obj_begin(jb);
     tr_jb_kv_str(jb, "id", d->id);
@@ -92,10 +103,10 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
      * Xbox 360 pads (needs a writable /dev/uinput, e.g. from steam-devices). */
     tr_jb_kv_bool(&jb, "relativePointer", tr_input_supports_relative());
     tr_jb_kv_bool(&jb, "gamepads", tr_gamepad_available());
-    /* Steam Deck controller passthrough: switched off. A Deck's own controls reach the
-     * viewer as an ordinary gamepad, keyboard and mouse. The code is still built but the
-     * host no longer offers it, so no viewer starts it. */
-    tr_jb_kv_bool(&jb, "steamDeck", false);
+    /* Steam Deck controller passthrough, as Remote Play: the viewer forwards the Deck's raw
+     * controller reports and the host replays them on a virtual Steam Deck controller, so Steam
+     * applies its own Steam Input layouts (gyro, trackpads, back buttons). */
+    tr_jb_kv_bool(&jb, "steamDeck", steamdeck_enabled());
     /* Steam on the host: a viewer can ask for Big Picture (?steam=1). */
     tr_jb_kv_bool(&jb, "steam", tr_steam_available());
     tr_jb_kv_bool(&jb, "steamOnConnect", tr_settings_load_steam_on_connect());

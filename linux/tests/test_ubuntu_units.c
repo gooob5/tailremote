@@ -426,7 +426,7 @@ static void test_x11_helpers(void) {
 }
 
 static void test_monitor_layout(void) {
-    /* HCPC-like: landscape primary at 180 Hz, portrait (rotated) secondary at 75 Hz. */
+    /* the host-like: landscape primary at 180 Hz, portrait (rotated) secondary at 75 Hz. */
     tr_layout_t l;
     memset(&l, 0, sizeof(l));
     l.has_layout_mode = true;

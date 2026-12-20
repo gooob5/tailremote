@@ -143,7 +143,7 @@ bool tr_steam_launch_bigpicture(void) {
     return spawn_detached(argv);
 }
 
-static bool spawn_detached(const char *const *argv) {
+static bool spawn_detached_env(const char *const *argv, const char *ename, const char *eval) {
     /* Double fork: the host never has to reap Steam, and Steam outlives it. */
     pid_t pid = fork();
     if (pid < 0) return false;
@@ -159,6 +159,7 @@ static bool spawn_detached(const char *const *argv) {
             if (nul > 2) close(nul);
         }
         signal(SIGPIPE, SIG_DFL);
+        if (ename) setenv(ename, eval, 1);
         execv(argv[0], (char *const *)argv);
         _exit(127);
     }
@@ -170,9 +171,42 @@ static bool spawn_detached(const char *const *argv) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+static bool spawn_detached(const char *const *argv) { return spawn_detached_env(argv, NULL, NULL); }
+
+/* Apps the host starts itself, for the Steam Deck's own entries of games the host has outside Steam
+ * (~/.config/tailremote/native-apps: "<numeric id> <absolute path> [args...]" per line).
+ * They run with SteamGameId=<id>, so running, busy and close work as for Steam games.
+ * Returns 1 started, 0 failed, -1 not a native app. */
+static int launch_native(const char *appid) {
+    const char *home = getenv("HOME");
+    if (!home) return -1;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.config/tailremote/native-apps", home);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[1024];
+    int rc = -1;
+    while (rc < 0 && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *save = NULL;
+        char *tok = strtok_r(line, " \t", &save);
+        if (!tok || tok[0] == '#' || strcmp(tok, appid) != 0) continue;
+        const char *argv[16];
+        int n = 0;
+        while (n < 15 && (tok = strtok_r(NULL, " \t", &save)) != NULL) argv[n++] = tok;
+        argv[n] = NULL;
+        rc = (n > 0 && argv[0][0] == '/' && spawn_detached_env(argv, "SteamGameId", appid)) ? 1 : 0;
+        fprintf(stderr, "[tailremote] steam: native app %s %s\n", appid, rc ? "started" : "failed to start");
+    }
+    fclose(f);
+    return rc;
+}
+
 bool tr_steam_launch_app(const char *appid) {
  if (!appid || !appid[0] || strlen(appid) > 20) return false;
  for (const char *p = appid; *p; p++) if (*p < '0' || *p > '9') return false;
+ int nat = launch_native(appid);
+ if (nat >= 0) return nat == 1;
  char exe[512], url[64]; const char *argv[6];
  tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));
  int argc = tr_steam_command(kind, exe, argv);

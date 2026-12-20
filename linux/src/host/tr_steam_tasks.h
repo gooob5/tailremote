@@ -15,6 +15,8 @@
 
 #include <pthread.h>
 #include <stdatomic.h>
+/* Steam on the host is waiting on the user (a launch question shown on the viewer). */
+static atomic_bool g_steam_waiting;
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,12 +165,12 @@ static time_t tr_steam_line_time(const char *line) {
     return mktime(&tm);
 }
 
-/* Steam's own question for this launch (EULA, launch options, cloud), read from HCPC's Steam
+/* Steam's own question for this launch (EULA, launch options, cloud), read from the host's Steam
  * through its local debug port by ~/.config/tailremote/trsteam.py, as one JSON line:
  *   {"type":"game-state","state":"prompt","request":"ShowEula","actionId":"34",...}
  * The viewer shows it as the Steam Deck's own Remote Play dialog and sends the answer back
  * (steam-prompt-answer). Missing helper or debug port: nothing is sent, and the viewer falls
- * back to showing HCPC's screen. */
+ * back to showing the host's screen. */
 static bool tr_steam_prompt_describe(const char *appid, const char *action, const char *task, char *out, size_t cap) {
     const char *home = getenv("HOME");
     char cmd[700];
@@ -230,6 +232,7 @@ static void *tr_steam_tasks_thread(void *p) {
         if (changed && (t.waiting != last_wait || strcmp(t.task, last_task) != 0)) {
             if (!t.waiting || strcmp(t.task, last_task) != 0) { wait_ticks = 0; described = false; }
             last_wait = t.waiting;
+            atomic_store(&g_steam_waiting, t.waiting);
             snprintf(last_task, sizeof(last_task), "%s", t.task);
             tr_steam_task_json(&t, msg, sizeof(msg));
             a->send(a->ctx, msg);
@@ -243,7 +246,7 @@ static void *tr_steam_tasks_thread(void *p) {
                 a->send(a->ctx, prompt);
                 fprintf(stderr, "[tailremote] steam: sent Steam's %s question (action %s) to the viewer (%zu bytes)\n", t.task, t.action, strlen(prompt));
             } else {
-                fprintf(stderr, "[tailremote] steam: no details for Steam's %s question (trsteam.py / debug port); viewer shows HCPC's screen\n", t.task);
+                fprintf(stderr, "[tailremote] steam: no details for Steam's %s question (trsteam.py / debug port); viewer shows the host's screen\n", t.task);
             }
         }
         if (i % 4 == 0) {
@@ -252,7 +255,7 @@ static void *tr_steam_tasks_thread(void *p) {
                 locked = lk;
                 a->send(a->ctx, lk ? "{\"type\":\"game-state\",\"state\":\"task\",\"task\":\"HostLocked\",\"waiting\":true,\"detail\":\"\"}"
                                    : "{\"type\":\"game-state\",\"state\":\"task\",\"task\":\"HostUnlocked\",\"waiting\":false,\"detail\":\"\"}");
-                fprintf(stderr, "[tailremote] steam: HCPC screen %s during the launch\n", lk ? "locked" : "unlocked");
+                fprintf(stderr, "[tailremote] steam: the host screen %s during the launch\n", lk ? "locked" : "unlocked");
             }
         }
         if (t.done && strcmp(t.task, "Completed") == 0 && !locked) break; /* the game watch takes it from here */
