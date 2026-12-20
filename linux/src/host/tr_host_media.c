@@ -220,29 +220,114 @@ static size_t hex_decode(const char *hex, uint8_t *out, size_t cap) {
 }
 
 static atomic_bool g_app_watch;
-static void *app_watch_thread(void *arg) {
- tr_host_t *host = (tr_host_t *)arg; bool seen = false; int gone = 0;
- for (int i = 0; i < 7200 && !host->stopping; i++) {
-  sleep(2);
-  int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
-  if (n > 0) {
-   if (!seen) { const char *m0 = "{\"type\":\"game-started\"}"; pthread_mutex_lock(&host->mu);
-    for (int k = 0; k < TR_MAX_SESSIONS; k++) { tr_session_t *o = host->sessions[k]; if (o && o->rtc) tailrtc_send_datachannel(o->rtc, m0, strlen(m0)); }
-    pthread_mutex_unlock(&host->mu); fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n"); }
-   seen = true; gone = 0; }
-  else if (!seen && i >= 90) break;
-  else if (seen && ++gone >= 3) {
-   const char *msg = "{\"type\":\"game-ended\"}";
-   pthread_mutex_lock(&host->mu);
-   for (int k = 0; k < TR_MAX_SESSIONS; k++) { tr_session_t *o = host->sessions[k]; if (o && o->rtc) tailrtc_send_datachannel(o->rtc, msg, strlen(msg)); }
-   pthread_mutex_unlock(&host->mu);
-   fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
-   break;
-  }
- }
- atomic_store(&g_app_watch, false);
- return NULL;
+static char g_watch_app[24];
+static void watch_send(tr_host_t *host, const char *msg) {
+    pthread_mutex_lock(&host->mu);
+    for (int k = 0; k < TR_MAX_SESSIONS; k++) {
+        tr_session_t *o = host->sessions[k];
+        if (o && o->rtc) tailrtc_send_datachannel(o->rtc, msg, strlen(msg));
+    }
+    pthread_mutex_unlock(&host->mu);
 }
+static long long acf_num(const char *line, const char *key) {
+    const char *k = strstr(line, key);
+    if (!k) return -1;
+    const char *q = strchr(k + strlen(key), '"');
+    return q ? atoll(q + 1) : -1;
+}
+/* 1 installed (or unknown), 0 not installed, 2 downloading/updating. */
+static int app_install_state(const char *appid, long long *done, long long *total) {
+    const char *home = getenv("HOME");
+    const char *roots[] = {"/.steam/steam", "/.local/share/Steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"};
+    static char lib[32][512];
+    int nlib = 0;
+    char p[1100], line[1024];
+    if (!home) return 1;
+    for (int r = 0; r < 3 && nlib < 32; r++) {
+        snprintf(p, sizeof(p), "%s%s/steamapps/libraryfolders.vdf", home, roots[r]);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        snprintf(lib[nlib++], 512, "%s%s", home, roots[r]);
+        while (fgets(line, sizeof(line), f) && nlib < 32) {
+            char *k = strstr(line, "\"path\"");
+            char *a = k ? strchr(k + 6, '"') : NULL;
+            char *b = a ? strchr(a + 1, '"') : NULL;
+            if (b && b - a - 1 < 500) { memcpy(lib[nlib], a + 1, (size_t)(b - a - 1)); lib[nlib][b - a - 1] = 0; nlib++; }
+        }
+        fclose(f);
+    }
+    if (!nlib) return 1;
+    for (int i = 0; i < nlib; i++) {
+        snprintf(p, sizeof(p), "%s/steamapps/appmanifest_%s.acf", lib[i], appid);
+        FILE *m = fopen(p, "r");
+        if (!m) continue;
+        long long flags = 0, v;
+        *done = *total = 0;
+        while (fgets(line, sizeof(line), m)) {
+            if ((v = acf_num(line, "\"StateFlags\"")) >= 0) flags = v;
+            if ((v = acf_num(line, "\"BytesDownloaded\"")) >= 0) *done = v;
+            if ((v = acf_num(line, "\"BytesToDownload\"")) >= 0) *total = v;
+        }
+        fclose(m);
+        return (flags & 4) && !(flags & 2) && !(flags & 1024) ? 1 : 2;
+    }
+    return 0;
+}
+/* A viewer started a game from the Deck's library: say when it's missing, downloading
+ * (installs on HCPC first, then starts it), running and done, as Remote Play does. */
+static void *app_watch_thread(void *arg) {
+    tr_host_t *host = (tr_host_t *)arg;
+    char appid[24], msg[200];
+    snprintf(appid, sizeof(appid), "%s", g_watch_app);
+    long long done = 0, total = 0;
+    int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
+    bool waiting = st != 1, seen = false;
+    int gone = 0;
+    fprintf(stderr, "[tailremote] steam: app %s install state %d\n", appid, st);
+    for (int i = 0; i < 7200 && !host->stopping; i++) {
+        if (waiting) {
+            st = app_install_state(appid, &done, &total);
+            if (st == 1) {
+                waiting = false;
+                watch_send(host, "{\"type\":\"game-state\",\"state\":\"installed\"}");
+                fprintf(stderr, "[tailremote] steam: app %s installed, starting it\n", appid);
+                (void)tr_steam_launch_app(appid);
+                i = 0;
+            } else if (st == 2) {
+                int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                if (pct != last) {
+                    last = pct;
+                    snprintf(msg, sizeof(msg), "{\"type\":\"game-state\",\"state\":\"downloading\",\"done\":%lld,\"total\":%lld}", done, total);
+                    watch_send(host, msg);
+                }
+                idle = 0;
+            } else {
+                if (last != -1) { last = -1; watch_send(host, "{\"type\":\"game-state\",\"state\":\"not-installed\"}"); }
+                if (++idle > 300) break; /* nothing started in 10 minutes */
+            }
+            sleep(2);
+            continue;
+        }
+        sleep(2);
+        int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
+        if (n > 0) {
+            if (!seen) {
+                watch_send(host, "{\"type\":\"game-started\"}");
+                fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n");
+            }
+            seen = true;
+            gone = 0;
+        } else if (!seen && i >= 90) break;
+        else if (seen && ++gone >= 3) {
+            watch_send(host, "{\"type\":\"game-ended\"}");
+            fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
+            break;
+        }
+    }
+    atomic_store(&g_app_watch, false);
+    return NULL;
+}
+
 static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_jv_t *root = tr_json_parse(data, len);
     if (!tr_jv_is_obj(root)) {
@@ -290,6 +375,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
   bool ok = tr_steam_launch_app(appid);
+        snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
   if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
  } else if (strcmp(type, "steam-close-game") == 0) {

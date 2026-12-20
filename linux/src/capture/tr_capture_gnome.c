@@ -24,6 +24,25 @@
 
 #ifdef TAILREMOTE_HAS_GNOME
 #include <systemd/sd-bus.h>
+#include <sys/wait.h>
+
+/* ~/.config/tailremote/hooks/displays-off and displays-on run when the real monitors
+ * go dark for a stream and come back (for example to switch room lights). */
+static void tr_run_hook(const char *name) {
+    const char *home = getenv("HOME");
+    char p[600];
+    if (!home) return;
+    snprintf(p, sizeof(p), "%s/.config/tailremote/hooks/%s", home, name);
+    if (access(p, X_OK) != 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (fork() == 0) { execl(p, p, (char *)NULL); _exit(127); }
+        _exit(0);
+    }
+    if (pid > 0) waitpid(pid, NULL, 0);
+    fprintf(stderr, "[tailremote] gnome: ran hook %s\n", name);
+}
 #include "capture/tr_pw_video.h"
 #include "gnome/tr_mutter.h"
 #include "tr_settings.h"
@@ -264,6 +283,8 @@ static int gdisp_ensure_headless(int w, int h, int fps, float scale, char *out_n
     }
     if (solo && tr_mutter_display_solo(name, scale > 0 ? scale : 1.0) != 0) {
         fprintf(stderr, "[tailremote] gnome: could not turn the real monitors off\n");
+    } else if (solo) {
+        tr_run_hook("displays-off");
     }
     if (out_name && cap) snprintf(out_name, cap, "%s", name);
     return 0;
@@ -275,6 +296,7 @@ static int gdisp_remove_headless(const char *name) {
     if (tr_mutter_display_restore() != 0) {
         fprintf(stderr, "[tailremote] gnome: could not restore the monitor layout\n");
     }
+    tr_run_hook("displays-on");
     return rc;
 }
 

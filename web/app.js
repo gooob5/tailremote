@@ -661,8 +661,9 @@ function startViewer() {
   });
   // Exit: end the stream cleanly, then back to the launcher (?return=URL) or close.
   const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
-  window.trPanel = { exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
-  let launchedApp = ''; let gameRunning = false;
+  window.trPanel = { exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
+  let launchedApp = ''; let gameRunning = false; let gameState = null;
+  window.addEventListener('tailremote-game-state', (e) => { gameState = e.detail; });
   window.addEventListener('tailremote-game-started', () => { gameRunning = true; });
   window.addEventListener('tailremote-game-ended', () => { if (launchedApp) exitViewer(); });
   const exitViewer = () => {
