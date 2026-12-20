@@ -305,24 +305,86 @@ static void task_send(void *h, const char *m) { watch_send((tr_host_t *)h, m); }
 /* Busy: the viewer chose to quit HCPC's running game for its own; start it once that one has gone. */
 static atomic_bool g_launch_after_quit;
 static atomic_bool g_viewer_started; /* a viewer started the game HCPC runs */
+/* Each launch from a viewer gets a new watch generation: an older watch (and its cancel)
+ * stops as soon as a newer launch starts, so it can never touch the new game. */
+static atomic_int g_watch_gen;
+static atomic_bool g_task_run[8];
+static bool watch_current(int gen) { return atomic_load(&g_watch_gen) == gen; }
+/* Signal only the processes of one Steam app (environ SteamGameId=appid). */
+static int signal_app_procs(const char *appid, int sig) {
+    DIR *d = opendir("/proc");
+    if (!d || !appid[0]) { if (d) closedir(d); return 0; }
+    struct dirent *e;
+    char p[300], buf[8192], want[48];
+    int n = 0;
+    snprintf(want, sizeof(want), "SteamGameId=%s", appid);
+    size_t wl = strlen(want);
+    while ((e = readdir(d))) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        snprintf(p, sizeof(p), "/proc/%s/environ", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        size_t len = fread(buf, 1, sizeof(buf), f);
+        fclose(f);
+        for (size_t i = 0; i < len;) {
+            const char *v = buf + i;
+            size_t vl = strnlen(v, len - i);
+            if (vl == wl && memcmp(v, want, wl) == 0) {
+                n++;
+                if (sig) kill((pid_t)atoi(e->d_name), sig);
+                break;
+            }
+            i += vl + 1;
+        }
+    }
+    closedir(d);
+    return n;
+}
+/* Run ~/.config/tailremote/trsteam.py with plain-word arguments; first output line in out. */
+static bool trsteam_run(const char *verb, const char *appid, char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    char cmd[700];
+    if (out && cap) out[0] = 0;
+    if (!home || !appid[0] || strspn(appid, "0123456789") != strlen(appid)) return false;
+    snprintf(cmd, sizeof(cmd), "timeout 6 python3 \"%s/.config/tailremote/trsteam.py\" %s %s 2>>/tmp/trsteam.err", home, verb, appid);
+    FILE *p = popen(cmd, "r");
+    if (!p) return false;
+    char tmp[4096];
+    if (!fgets(tmp, sizeof(tmp), p)) tmp[0] = 0;
+    pclose(p);
+    tmp[strcspn(tmp, "\r\n")] = 0;
+    if (out && cap) snprintf(out, cap, "%s", tmp);
+    return tmp[0] == '{';
+}
 static void *app_watch_thread(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     char appid[24], msg[200];
+    const int gen = atomic_load(&g_watch_gen);
+    atomic_bool *task_run = &g_task_run[gen & 7];
+    atomic_store(task_run, true);
     snprintf(appid, sizeof(appid), "%s", g_watch_app);
+    char sst[4096], last_sst[4096] = "";
+    time_t started_at = 0;
     long long done = 0, total = 0;
     int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
     bool waiting = st != 1, seen = false;
     int gone = 0, cancel_ticks = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
+    if (st == 0 && trsteam_run("status", appid, sst, sizeof(sst)) && strstr(sst, "\"installed\":true")) {
+        /* No manifest found where we looked, but HCPC's Steam says it's installed: trust Steam. */
+        fprintf(stderr, "[tailremote] steam: app %s has no manifest in the libraries read, but Steam says installed\n", appid);
+        st = 1;
+        waiting = false;
+    }
     if (atomic_exchange(&g_launch_after_quit, false)) {
         for (int w = 0; w < 30 && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0; w++) usleep(500 * 1000);
         fprintf(stderr, "[tailremote] steam: previous game closed, starting %s\n", appid);
         (void)tr_steam_launch_app(appid);
     }
-    tr_steam_tasks_watch(appid, task_send, host, &g_app_watch);
+    tr_steam_tasks_watch(appid, task_send, host, task_run);
     fprintf(stderr, "[tailremote] steam: app %s install state %d\n", appid, st);
-    for (int i = 0; i < 7200 && !host->stopping; i++) {
+    for (int i = 0; i < 7200 && !host->stopping && watch_current(gen); i++) {
         if (waiting) {
             st = app_install_state(appid, &done, &total);
             if (st == 1) {
@@ -348,13 +410,21 @@ static void *app_watch_thread(void *arg) {
         }
         sleep(2);
         if (atomic_load(&g_launch_cancel) && !seen) {
-            /* Exit pressed while Steam was still getting the game ready: stop that too. */
+            /* Exit pressed while Steam was still getting the game ready: cancel Steam's launch,
+             * and stop only this app's processes (never another game's). */
+            if (cancel_ticks == 0) (void)trsteam_run("cancel", appid, NULL, 0);
             int k = shader_procs(SIGTERM);
-            int gm = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+            int gm = signal_app_procs(appid, SIGTERM);
             if (k || gm || cancel_ticks == 0)
                 fprintf(stderr, "[tailremote] steam: launch of %s cancelled (shaders %d, game %d)\n", appid, k, gm);
-            if (++cancel_ticks >= 45) break;
+            if (++cancel_ticks >= 15) break;
             continue;
+        }
+        /* Steam's own view of the launch (install, update, launch step, running), for the
+         * viewer's launch screen: sent when it changes, until the game is up. */
+        if (!seen && (i % 2 == 0) && trsteam_run("status", appid, sst, sizeof(sst)) && strcmp(sst, last_sst) != 0) {
+            snprintf(last_sst, sizeof(last_sst), "%s", sst);
+            watch_send(host, sst);
         }
         int sp = seen ? 0 : shader_procs(0);
         if (sp > 0 && !shaders) {
@@ -373,19 +443,27 @@ static void *app_watch_thread(void *arg) {
         int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
         if (n > 0) {
             if (!seen) {
+                started_at = time(NULL);
                 watch_send(host, "{\"type\":\"game-started\"}");
                 fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n");
             }
             seen = true;
             gone = 0;
-        } else if (!seen && i >= 90) break;
-        else if (seen && ++gone >= 3) {
-            watch_send(host, "{\"type\":\"game-ended\"}");
+        } else if (!seen && i >= 90) {
+            /* Steam never started the game in 3 minutes: say so, don't leave the viewer guessing. */
+            watch_send(host, "{\"type\":\"game-state\",\"state\":\"not-started\"}");
+            fprintf(stderr, "[tailremote] steam: app %s never started\n", appid);
+            break;
+        } else if (seen && ++gone >= 3) {
+            snprintf(msg, sizeof(msg), "{\"type\":\"game-ended\",\"secs\":%lld}", (long long)(time(NULL) - started_at));
+            watch_send(host, msg);
+            atomic_store(&g_viewer_started, false);
             fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
             break;
         }
     }
-    atomic_store(&g_app_watch, false);
+    atomic_store(task_run, false);
+    if (watch_current(gen)) atomic_store(&g_app_watch, false);
     return NULL;
 }
 
@@ -461,7 +539,15 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
-  if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
+  if (ok && s->host) {
+            /* A new launch replaces any earlier watch and its cancel (see g_watch_gen). */
+            atomic_fetch_add(&g_watch_gen, 1);
+            atomic_store(&g_launch_cancel, false);
+            atomic_store(&g_app_watch, true);
+            pthread_t t;
+            if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t);
+            else atomic_store(&g_app_watch, false);
+        }
     } else if (strcmp(type, "steam-prompt-answer") == 0) {
         /* The Steam Deck answered Steam's launch question in its own dialog: apply it on
          * HCPC's Steam (trsteam.py, local debug port). Only known answers, plain words. */
