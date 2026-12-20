@@ -427,7 +427,9 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
   if (ok && s->host && !atomic_exchange(&g_app_watch, true)) { pthread_t t; if (pthread_create(&t, NULL, app_watch_thread, s->host) == 0) pthread_detach(t); else atomic_store(&g_app_watch, false); }
- } else if (strcmp(type, "steam-close-game") == 0) {
+ } else if (strcmp(type, "audio-gain") == 0) {
+        tr_audio_set_gain(s->audio, tr_jv_num(tr_jv_get(root, "gain"), 1.0));
+    } else if (strcmp(type, "steam-close-game") == 0) {
         if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
         int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
         fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);

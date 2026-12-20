@@ -17,6 +17,8 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata);
 int tr_audio_start(tr_audio_t *audio);
 void tr_audio_stop(tr_audio_t *audio);
 void tr_audio_destroy(tr_audio_t *audio);
+/* Volume boost applied before encoding (1.0 = as captured, clamped 0.25-6). */
+void tr_audio_set_gain(tr_audio_t *audio, double gain);
 
 #ifdef __cplusplus
 }

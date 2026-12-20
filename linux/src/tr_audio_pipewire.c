@@ -1,6 +1,7 @@
 #include "tr_audio.h"
 #include "TailOpus.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +32,7 @@ struct tr_audio {
     size_t accum_frames;
     int64_t next_pts_us;
     bool running;
+    _Atomic int gain_milli; /* 1000 = 1.0x */
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
     struct pw_thread_loop *loop;
@@ -99,6 +101,15 @@ static void on_stream_process(void *userdata) {
         memcpy(audio->pcm_accum + audio->accum_frames * TR_AUDIO_CHANNELS,
                src,
                take * stride);
+        const int gm = atomic_load(&audio->gain_milli);
+        if (gm != 1000) {
+            const float g = (float)gm / 1000.0f;
+            float *p = audio->pcm_accum + audio->accum_frames * TR_AUDIO_CHANNELS;
+            for (size_t i = 0; i < take * TR_AUDIO_CHANNELS; i++) {
+                float v = p[i] * g;
+                p[i] = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
+            }
+        }
         audio->accum_frames += take;
         src += take * TR_AUDIO_CHANNELS;
         frames_left -= take;
@@ -142,6 +153,7 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata) {
 
     audio->on_opus_pkt = on_opus_pkt;
     audio->userdata = userdata;
+    atomic_init(&audio->gain_milli, 1000);
     audio->opus = tailopus_create(TR_AUDIO_SAMPLE_RATE, TR_AUDIO_CHANNELS, TR_AUDIO_BITRATE_BPS);
     if (!audio->opus) {
         free(audio);
@@ -149,6 +161,15 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata) {
     }
 
     return audio;
+}
+
+void tr_audio_set_gain(tr_audio_t *audio, double gain) {
+    if (!audio) return;
+    if (!(gain >= 0.25)) gain = gain > 0 ? 0.25 : 1.0;
+    if (gain > 6.0) gain = 6.0;
+    int gm = (int)(gain * 1000.0 + 0.5);
+    if (atomic_exchange(&audio->gain_milli, gm) != gm)
+        fprintf(stderr, "[tailremote] audio: gain %.2fx\n", gain);
 }
 
 int tr_audio_start(tr_audio_t *audio) {

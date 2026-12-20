@@ -4,6 +4,7 @@
 
 #include "tr_mutter.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -1549,6 +1550,93 @@ static void layout_fit_to_state(tr_layout_t *l, const lay_state_t *st) {
     if (nl > 0 && !have_primary) l->lm[0].primary = true;
 }
 
+/* Is the real output for a Mutter connector lit? DRM calls it HDMI-A-1 where
+ * Mutter says HDMI-1. 1 lit, 0 dark, -1 unknown (not found or unplugged). */
+static int drm_output_lit(const char *conn) {
+    DIR *d = opendir("/sys/class/drm");
+    if (!d) return -1;
+    int res = -1;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "card", 4) != 0) continue;
+        const char *dash = strchr(e->d_name, '-');
+        if (!dash) continue;
+        const char *k = dash + 1;
+        char norm[80];
+        if (strncmp(k, "HDMI-A-", 7) == 0) snprintf(norm, sizeof(norm), "HDMI-%s", k + 7);
+        else snprintf(norm, sizeof(norm), "%s", k);
+        if (strcmp(norm, conn) != 0) continue;
+        char path[512], st[32] = {0}, en[32] = {0}, dp[32] = {0};
+        FILE *f;
+        snprintf(path, sizeof(path), "/sys/class/drm/%s/status", e->d_name);
+        if ((f = fopen(path, "r"))) { if (!fgets(st, sizeof(st), f)) st[0] = 0; fclose(f); }
+        if (strncmp(st, "connected", 9) != 0) continue;
+        snprintf(path, sizeof(path), "/sys/class/drm/%s/enabled", e->d_name);
+        if ((f = fopen(path, "r"))) { if (!fgets(en, sizeof(en), f)) en[0] = 0; fclose(f); }
+        snprintf(path, sizeof(path), "/sys/class/drm/%s/dpms", e->d_name);
+        if ((f = fopen(path, "r"))) { if (!fgets(dp, sizeof(dp), f)) dp[0] = 0; fclose(f); }
+        res = strncmp(en, "enabled", 7) == 0 && (dp[0] == 0 || strncmp(dp, "On", 2) == 0);
+        break;
+    }
+    closedir(d);
+    return res;
+}
+
+/* Connectors of l whose output is still dark; names go into out. */
+static int layout_dark(const tr_layout_t *l, char *out, size_t cap) {
+    int n = 0;
+    if (cap) out[0] = 0;
+    for (int i = 0; i < l->n_lm; i++) {
+        for (int j = 0; j < l->lm[i].n_mon; j++) {
+            if (drm_output_lit(l->lm[i].mon[j].connector) != 0) continue;
+            size_t len = strlen(out);
+            snprintf(out + len, cap - len, "%s%s", n ? " " : "", l->lm[i].mon[j].connector);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* After a restore Mutter can believe the monitors are on while the kernel
+ * left them dark (seen as "Failed to lock front buffer"). Check the real
+ * outputs and apply the layout again, at most 3 times; the last try first
+ * shows the primary monitor alone so Mutter has to rebuild every output. */
+static void relight_check(sd_bus *bus, lay_state_t *st, const tr_layout_t *saved) {
+    char dark[256];
+    for (int attempt = 0; attempt <= 3; attempt++) {
+        usleep(attempt ? 2000000 : 1500000);
+        tr_layout_t want = *saved;
+        int nd = layout_dark(&want, dark, sizeof(dark));
+        if (nd == 0) {
+            fprintf(stderr, "[tailremote] mutter: monitors lit after restore%s\n",
+                    attempt ? " (re-applied)" : "");
+            return;
+        }
+        if (attempt == 3) break;
+        fprintf(stderr, "[tailremote] mutter: still dark after restore: %s; re-applying layout (try %d)\n", dark,
+                attempt + 1);
+        if (read_layout(bus, st) < 0) continue;
+        layout_fit_to_state(&want, st);
+        if (want.n_lm == 0) return;
+        if (attempt == 2 && want.n_lm > 1) {
+            tr_layout_t one = want;
+            int pi = 0;
+            for (int i = 0; i < one.n_lm; i++) if (one.lm[i].primary) pi = i;
+            one.lm[0] = one.lm[pi];
+            one.lm[0].x = one.lm[0].y = 0;
+            one.lm[0].primary = true;
+            one.n_lm = 1;
+            if (apply_layout(bus, st->serial, &one, st->supports_layout_mode) >= 0) {
+                usleep(1500000);
+                if (read_layout(bus, st) < 0) continue;
+            }
+        }
+        int r = apply_layout(bus, st->serial, &want, st->supports_layout_mode);
+        fprintf(stderr, "[tailremote] mutter: re-apply layout: %s\n", r >= 0 ? "ok" : "FAILED");
+    }
+    fprintf(stderr, "[tailremote] mutter: monitors still dark after 3 re-applies: %s\n", dark);
+}
+
 static int restore_locked(void) {
     if (!g_disp_saved) return 0;
     int64_t t_start = mono_ms();
@@ -1585,12 +1673,14 @@ static int restore_locked(void) {
         if (r >= 0) break;
         usleep(200000); /* serial raced a hotplug: read again */
     }
+    tr_layout_t restored = g_disp_layout;
     if (r >= 0) {
         g_disp_saved = false;
         layout_file_remove();
     }
     fprintf(stderr, "[tailremote] mutter: monitor layout restore: %s (%lld ms)\n", r >= 0 ? "ok" : "FAILED",
             (long long)(mono_ms() - t_start));
+    if (r >= 0) relight_check(bus, st, &restored);
     free(st);
     sd_bus_flush_close_unref(bus);
     return r < 0 ? r : 0;
