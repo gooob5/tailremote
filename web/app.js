@@ -96,7 +96,7 @@ function startViewer() {
   // with the host's real monitors off, whether it opens plain HCPC or Steam Big
   // Picture. The controls are not touched: the Deck's inputs work as before.
   const deckViewer = !phoneViewer && isDeckViewer(launch, screen.width, screen.height);
-  const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true;
+  const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true && !launch.steam;
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
   const toolbar = $('toolbar');
@@ -363,7 +363,7 @@ function startViewer() {
       // Hosts with an automatic virtual display (Linux GNOME): stream a
       // display made for this viewer's screen and refresh rate instead of a
       // real monitor; the host turns its real monitors off meanwhile.
-      if ((host.autoVirtualDisplay || wantsDeckDisplay()) && next && !next.isVirtual) {
+      if ((host.autoVirtualDisplay || wantsDeckDisplay()) && !(deckViewer && launch.steam) && next && !next.isVirtual) {
         try {
           await viewerHzReady;
           if (!isSelectionCurrent(generation)) return;
