@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "input/tr_gamepad.h"
 
 #define TR_DECK_VID 0x28de
 #define TR_DECK_PID 0x1205
@@ -45,3 +46,12 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
                                     const uint8_t *serial, size_t serial_len);
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len);
 void tr_steamdeck_destroy(tr_steamdeck_t *d);
+/* The real controller's replies, sent after the virtual one already exists:
+ * used from now on and remembered for the next one. */
+void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *attrs, size_t attrs_len,
+                          const uint8_t *serial, size_t serial_len);
+/* A viewer without raw reports: its standard gamepad state as a Deck report.
+ * Ignored while raw reports are arriving. */
+void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st);
+/* Pure: the Deck state report (without packet counter) for a standard gamepad. */
+void tr_steamdeck_from_gamepad(const tr_gamepad_state_t *st, uint8_t out[TR_DECK_REPORT]);

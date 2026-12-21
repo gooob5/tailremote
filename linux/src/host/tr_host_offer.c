@@ -465,6 +465,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_unlock(&host->mu);
     if (need_wake) tr_host_wake_reaper(host);
 
+    /* Game streaming: the controller is plugged in before anything is launched. */
+    if (published && quick_leave) tr_host_controller_start(s);
+
     /* Steam Big Picture for the first viewer only: a second viewer, or a
      * reload, must not pull a running game back to the menu. */
     if (published && others_active == 0 && (launch_steam || tr_settings_load_steam_on_connect())) {

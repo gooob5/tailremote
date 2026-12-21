@@ -492,6 +492,18 @@ static void *app_watch_thread(void *arg) {
     return NULL;
 }
 
+/* The one controller a game sees: a virtual Steam Deck (28DE:1205), made when the
+ * session starts so it is there before the game. */
+void tr_host_controller_start(tr_session_t *s) {
+    pthread_mutex_lock(&s->media_mu);
+    if (!s->steamdeck && !atomic_load(&s->tearing_down)) {
+        if (tr_steamdeck_available()) s->steamdeck = tr_steamdeck_create(NULL, 0, NULL, 0);
+        if (s->steamdeck) fprintf(stderr, "[tailremote] controller: virtual Steam Deck 28DE:1205 created\n");
+        else fprintf(stderr, "[tailremote] controller: 28DE:1205 could not be created (/dev/uhid)\n");
+    }
+    pthread_mutex_unlock(&s->media_mu);
+}
+
 static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_jv_t *root = tr_json_parse(data, len);
     if (!tr_jv_is_obj(root)) {
@@ -530,12 +542,10 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         uint8_t attrs[TR_DECK_REPORT], serial[TR_DECK_REPORT];
         size_t al = hex_decode(tr_jv_str(tr_jv_get(root, "attrs"), ""), attrs, sizeof(attrs));
         size_t sl = hex_decode(tr_jv_str(tr_jv_get(root, "serial"), ""), serial, sizeof(serial));
-        if (!s->steamdeck && tr_steamdeck_available()) {
-            s->steamdeck = tr_steamdeck_create(al ? attrs : NULL, al, sl ? serial : NULL, sl);
-        }
+        tr_host_controller_start(s);
+        tr_steamdeck_set_ids(s->steamdeck, attrs, al, serial, sl);
     } else if (strcmp(type, "steamdeck-off") == 0) {
-        tr_steamdeck_destroy(s->steamdeck);
-        s->steamdeck = NULL;
+        /* Always on: the controller stays until the session ends. */
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
         /* Remote Play parity: the host already running another game -> ask the viewer (busy);
@@ -709,7 +719,15 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         unsigned idx;
         tr_gamepad_state_t st;
         if (tr_gamepad_parse_frame(data, len, &idx, &st)) {
-            if (!s->gamepads && tr_gamepad_available()) s->gamepads = tr_gamepads_create();
+            if (idx == 0) tr_host_controller_start(s);
+            if (idx == 0 && s->steamdeck) {
+                tr_steamdeck_gamepad(s->steamdeck, &st);
+                return;
+            }
+            if (!s->gamepads && tr_gamepad_available()) {
+                fprintf(stderr, "[tailremote] controller: FALLBACK to a virtual Xbox 360 pad for gamepad %u\n", idx);
+                s->gamepads = tr_gamepads_create();
+            }
             tr_gamepads_update(s->gamepads, idx, &st);
         }
         return;

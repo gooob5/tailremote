@@ -8,10 +8,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef __linux__
 #include <linux/uhid.h>
+#include <sys/timerfd.h>
 #define TR_HAVE_UHID 1
 #endif
 
@@ -37,6 +39,33 @@ const uint8_t *tr_steamdeck_descriptor(size_t *len) {
 bool tr_steamdeck_valid_input(const uint8_t *d, size_t len) {
     /* ValveInReport_t: u16 version (1), u8 type (0x09 = Deck state), u8 length. */
     return d && len == TR_DECK_REPORT && d[0] == 0x01 && d[1] == 0x00 && d[2] == 0x09;
+}
+
+static void put_le16(uint8_t *p, int v) {
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)((v >> 8) & 0xff);
+}
+
+/* Bit positions as hid-steam reads them (byte 8 onwards). */
+void tr_steamdeck_from_gamepad(const tr_gamepad_state_t *st, uint8_t out[TR_DECK_REPORT]) {
+    static const struct { uint8_t gp, byte, bit; } map[] = {
+        {TR_GP_RB, 8, 2}, {TR_GP_LB, 8, 3}, {TR_GP_Y, 8, 4}, {TR_GP_B, 8, 5}, {TR_GP_X, 8, 6}, {TR_GP_A, 8, 7},
+        {TR_GP_UP, 9, 0}, {TR_GP_RIGHT, 9, 1}, {TR_GP_LEFT, 9, 2}, {TR_GP_DOWN, 9, 3},
+        {TR_GP_BACK, 9, 4}, {TR_GP_GUIDE, 9, 5}, {TR_GP_START, 9, 6}, {TR_GP_LS, 10, 6}, {TR_GP_RS, 11, 2},
+    };
+    memset(out, 0, TR_DECK_REPORT);
+    out[0] = 0x01; out[2] = 0x09; out[3] = 0x40;
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (st->buttons & (1u << map[i].gp)) out[map[i].byte] |= (uint8_t)(1u << map[i].bit);
+    if (st->rt > 250) out[8] |= 0x01;
+    if (st->lt > 250) out[8] |= 0x02;
+    put_le16(out + 44, st->lt * 32767 / 255);
+    put_le16(out + 46, st->rt * 32767 / 255);
+    /* Sticks: the Deck reports up as positive, the browser as negative. */
+    put_le16(out + 48, st->axes[0]);
+    put_le16(out + 50, st->axes[1] == -32768 ? 32767 : -st->axes[1]);
+    put_le16(out + 52, st->axes[2]);
+    put_le16(out + 54, st->axes[3] == -32768 ? 32767 : -st->axes[3]);
 }
 
 /* Skip a leading report-ID byte (0) that hidraw clients may include. */
@@ -102,18 +131,60 @@ struct tr_steamdeck {
     size_t last_len;
     uint8_t attrs[TR_DECK_REPORT], serial[TR_DECK_REPORT];
     size_t attrs_len, serial_len;
+    int timer;
+    uint8_t state[TR_DECK_REPORT]; /* what is repeated while no raw reports arrive */
+    uint32_t counter;
+    uint64_t raw_ms; /* last raw report from the viewer */
 };
+
+static uint64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+static bool ids_path(char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    return home && snprintf(out, cap, "%s/.config/tailremote/deck-ids", home) < (int)cap;
+}
 
 static void uhid_write(tr_steamdeck_t *d, const struct uhid_event *ev) {
     ssize_t w = write(d->fd, ev, sizeof(*ev));
     (void)w;
 }
 
+/* Call with d->mu held. */
+static void send_report(tr_steamdeck_t *d, const uint8_t *report) {
+    struct uhid_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = UHID_INPUT2;
+    ev.u.input2.size = TR_DECK_REPORT;
+    memcpy(ev.u.input2.data, report, TR_DECK_REPORT);
+    uhid_write(d, &ev);
+}
+
+/* 250 reports a second, like the real controller, whenever the viewer's raw
+ * reports are not arriving. Raw input that stops also releases everything. */
+static void tick(tr_steamdeck_t *d) {
+    pthread_mutex_lock(&d->mu);
+    if (!d->raw_ms || now_ms() - d->raw_ms > 300) {
+        d->counter++;
+        for (int i = 0; i < 4; i++) d->state[4 + i] = (uint8_t)(d->counter >> (8 * i));
+        send_report(d, d->state);
+    }
+    pthread_mutex_unlock(&d->mu);
+}
+
 static void *deck_thread(void *arg) {
     tr_steamdeck_t *d = arg;
     while (!atomic_load(&d->stop)) {
-        struct pollfd p = { .fd = d->fd, .events = POLLIN };
-        if (poll(&p, 1, 200) <= 0) continue;
+        struct pollfd p[2] = { { .fd = d->fd, .events = POLLIN }, { .fd = d->timer, .events = POLLIN } };
+        if (poll(p, 2, 200) <= 0) continue;
+        if (p[1].revents & POLLIN) {
+            uint64_t n_exp;
+            if (read(d->timer, &n_exp, sizeof(n_exp)) > 0) tick(d);
+        }
+        if (!(p[0].revents & POLLIN)) continue;
         struct uhid_event ev;
         ssize_t n = read(d->fd, &ev, sizeof(ev));
         if (n <= 0) continue;
@@ -158,6 +229,20 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
         d->serial_len = serial_len > TR_DECK_REPORT ? TR_DECK_REPORT : serial_len;
         memcpy(d->serial, serial, d->serial_len);
     }
+    char path[512];
+    FILE *f;
+    if (!d->attrs_len && !d->serial_len && ids_path(path, sizeof(path)) && (f = fopen(path, "rb"))) {
+        if (fread(d->attrs, 1, TR_DECK_REPORT, f) == TR_DECK_REPORT && fread(d->serial, 1, TR_DECK_REPORT, f) == TR_DECK_REPORT)
+            d->attrs_len = d->serial_len = TR_DECK_REPORT;
+        fclose(f);
+    }
+    const tr_gamepad_state_t idle = {0};
+    tr_steamdeck_from_gamepad(&idle, d->state);
+    d->timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (d->timer >= 0) {
+        struct itimerspec its = { .it_interval = { 0, 4000000 }, .it_value = { 0, 4000000 } };
+        timerfd_settime(d->timer, 0, &its, NULL);
+    }
     d->fd = open("/dev/uhid", O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (d->fd < 0) {
         fprintf(stderr, "[tailremote] steamdeck: /dev/uhid: %s\n", strerror(errno));
@@ -190,14 +275,37 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
 
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len) {
     if (!d || !tr_steamdeck_valid_input(report, len)) return;
-    struct uhid_event ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.type = UHID_INPUT2;
-    ev.u.input2.size = TR_DECK_REPORT;
-    memcpy(ev.u.input2.data, report, TR_DECK_REPORT);
     pthread_mutex_lock(&d->mu);
-    uhid_write(d, &ev);
+    d->raw_ms = now_ms();
+    send_report(d, report);
     pthread_mutex_unlock(&d->mu);
+}
+
+void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st) {
+    if (!d || !st) return;
+    pthread_mutex_lock(&d->mu);
+    if (!d->raw_ms || now_ms() - d->raw_ms > 1000) {
+        tr_steamdeck_from_gamepad(st, d->state);
+        send_report(d, d->state);
+    }
+    pthread_mutex_unlock(&d->mu);
+}
+
+void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *attrs, size_t attrs_len,
+                          const uint8_t *serial, size_t serial_len) {
+    if (!d || !attrs || !serial || attrs_len != TR_DECK_REPORT || serial_len != TR_DECK_REPORT) return;
+    pthread_mutex_lock(&d->mu);
+    memcpy(d->attrs, attrs, attrs_len);
+    memcpy(d->serial, serial, serial_len);
+    d->attrs_len = d->serial_len = TR_DECK_REPORT;
+    pthread_mutex_unlock(&d->mu);
+    char path[512];
+    FILE *f;
+    if (ids_path(path, sizeof(path)) && (f = fopen(path, "wb"))) {
+        fwrite(attrs, 1, attrs_len, f);
+        fwrite(serial, 1, serial_len, f);
+        fclose(f);
+    }
 }
 
 void tr_steamdeck_destroy(tr_steamdeck_t *d) {
@@ -209,6 +317,7 @@ void tr_steamdeck_destroy(tr_steamdeck_t *d) {
     ev.type = UHID_DESTROY;
     uhid_write(d, &ev);
     close(d->fd);
+    if (d->timer >= 0) close(d->timer);
     pthread_mutex_destroy(&d->mu);
     free(d);
 }
@@ -221,6 +330,10 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *a, size_t al, const uint8_t *
     return NULL;
 }
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *r, size_t l) { (void)d; (void)r; (void)l; }
+void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st) { (void)d; (void)st; }
+void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *a, size_t al, const uint8_t *s, size_t sl) {
+    (void)d; (void)a; (void)al; (void)s; (void)sl;
+}
 void tr_steamdeck_destroy(tr_steamdeck_t *d) { (void)d; }
 
 #endif
