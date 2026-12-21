@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_steam.h"
+#include "host/tr_mic.h"
 #include "capture/tr_game_window.h"
 #include "tr_steam_tasks.h"
 #include "input/tr_gamepad.h"
@@ -728,6 +729,11 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
         return;
     }
+    if (op == 0x44 && len > 1) {
+        /* BIN_MIC: [1..] = the viewer's microphone, TR_MIC_RATE mono s16le. */
+        tr_mic_write(data + 1, len - 1);
+        return;
+    }
     if (op == 0x42) {
         unsigned idx;
         tr_gamepad_state_t st;
@@ -894,7 +900,10 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         pthread_mutex_lock(&s->host->mu);
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) watching = watching || s->host->sessions[i] != NULL;
         pthread_mutex_unlock(&s->host->mu);
-        if (!watching) tr_steam_fps_cap(0);
+        if (!watching) {
+            tr_steam_fps_cap(0);
+            tr_mic_close();
+        }
     }
     free(s);
 }

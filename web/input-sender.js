@@ -9,6 +9,7 @@ const BIN_MOUSE_REL = 0x40;
 const BIN_BUTTON = 0x41;
 const BIN_GAMEPAD = 0x42;
 const BIN_STEAMDECK = 0x43;
+const BIN_MIC = 0x44;
 const REL_MIN_INTERVAL_MS = 1.95;
 const clampI16 = (n) => Math.max(-32767, Math.min(32767, n));
 const textEncoder = new TextEncoder();
@@ -457,6 +458,15 @@ export function inputSender(channel, mouseChannel) {
   const sender = (event) => {
     if (channel.readyState === 'open') activeSender = sender;
     if (event.type === 'gamepad') return sendGamepad(event);
+    if (event.type === 'mic') {
+      const target = mouseChannel?.readyState === 'open' ? mouseChannel : channel;
+      if (target.readyState !== 'open' || !(event.data?.byteLength > 0)) return false;
+      const frame = new Uint8Array(1 + event.data.byteLength);
+      frame[0] = BIN_MIC;
+      frame.set(new Uint8Array(event.data), 1);
+      target.send(frame);
+      return true;
+    }
     if (event.type === 'steamdeck') {
       // Raw controller state: newest wins, so the unordered channel is fine.
       const target = mouseChannel?.readyState === 'open' ? mouseChannel : channel;

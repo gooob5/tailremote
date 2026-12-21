@@ -1,3 +1,4 @@
+#include "host/tr_mic.h"
 #include "capture/tr_game_window.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
@@ -467,7 +468,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (need_wake) tr_host_wake_reaper(host);
 
     if (published) tr_capture_set_game_window(launch_steam || tr_settings_load_steam_on_connect());
-    if (published && quick_leave) tr_steam_fps_cap(60);
+    if (published && quick_leave) {
+        tr_steam_fps_cap(60);
+        tr_mic_open(); /* there before the game, so it can be picked */
+    }
 
     /* Game streaming: the controller is plugged in before anything is launched. */
     if (published && quick_leave) tr_host_controller_start(s);

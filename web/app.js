@@ -3,6 +3,7 @@ import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js'; import { createDeskPad } from './deck-pad.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
+import { startMic } from './mic.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
@@ -661,6 +662,8 @@ function startViewer() {
   });
   // Exit: end the stream cleanly, then back to the launcher (?return=URL) or close.
   const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
+  if (launch.game || isDeckViewer(launch, screen.width, screen.height))
+    startMic((frame) => current?.sendInput(frame), (e) => console.warn('microphone unavailable:', e.message));
   window.trPanel = {
     send: (d) => current?.sendInput(d) ?? false,
     exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
