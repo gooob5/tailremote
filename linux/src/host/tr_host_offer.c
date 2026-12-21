@@ -1,3 +1,4 @@
+#include "capture/tr_game_window.h"
 #include "tr_host_internal.h"
 #include "tr_settings.h"
 #include "tr_steam.h"
@@ -464,6 +465,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
     pthread_mutex_unlock(&host->mu);
     if (need_wake) tr_host_wake_reaper(host);
+
+    if (published) tr_capture_set_game_window(launch_steam || tr_settings_load_steam_on_connect());
 
     /* Game streaming: the controller is plugged in before anything is launched. */
     if (published && quick_leave) tr_host_controller_start(s);

@@ -180,6 +180,7 @@ set(TR_LINUX_SOURCES
   src/input/tr_gamepad.c
   src/input/tr_steamdeck.c
   src/host/tr_steam.c
+  src/capture/tr_game_window.c
   src/portal/tr_portal.c
   src/capture/tr_capture_portal.c
   src/input/tr_input_portal.c
@@ -430,6 +431,7 @@ if(BUILD_TESTING)
     src/input/tr_gamepad.c
     src/input/tr_steamdeck.c
     src/host/tr_steam.c
+  src/capture/tr_game_window.c
     src/tr_user_dirs.c
     src/host/tr_clipwatch_util.c
     src/gnome/tr_gnome_util.c

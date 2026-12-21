@@ -45,6 +45,10 @@ int tr_mutter_list_displays(tr_display_t *out, int max_out);
  */
 tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mode);
 
+/* Like tr_mutter_session_open, for the window that has focus right now. */
+tr_mutter_session_t *tr_mutter_session_open_window(int cursor_mode);
+void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h);
+
 /* RemoteDesktop session without a screen cast: keyboard / clipboard only. */
 tr_mutter_session_t *tr_mutter_session_open_input_only(void);
 

@@ -207,9 +207,24 @@ static void on_process(void *userdata) {
     size_t need = (size_t)stride * hgt;
     if ((size_t)d->chunk->offset + need > d->maxsize) goto done;
 
+    /* A window stream: the window is a region of the buffer. */
+    size_t skip = 0;
+    struct spa_meta_region *crop = spa_buffer_find_meta_data(buf, SPA_META_VideoCrop, sizeof(*crop));
+    if (crop && spa_meta_region_is_valid(crop) && crop->region.position.x >= 0 && crop->region.position.y >= 0 &&
+        crop->region.size.width >= 16 && crop->region.size.height >= 16 &&
+        (uint32_t)crop->region.position.x + crop->region.size.width <= w &&
+        (uint32_t)crop->region.position.y + crop->region.size.height <= hgt) {
+        skip = (size_t)crop->region.position.y * (size_t)stride + (size_t)crop->region.position.x * 4;
+        w = crop->region.size.width & ~1u;
+        hgt = crop->region.size.height & ~1u;
+        need = (size_t)stride * (hgt - 1) + (size_t)w * 4;
+        atomic_store(&v->neg_w, (int)w);
+        atomic_store(&v->neg_h, (int)hgt);
+    }
+
     pthread_mutex_lock(&v->mb_mu);
-    if (slot_reserve(&v->pending, need)) {
-        memcpy(v->pending.data, (const uint8_t *)d->data + d->chunk->offset, need);
+    if (slot_reserve(&v->pending, (size_t)stride * hgt)) {
+        memcpy(v->pending.data, (const uint8_t *)d->data + d->chunk->offset + skip, need);
         v->pending.width      = w;
         v->pending.height     = hgt;
         v->pending.stride     = (uint32_t)stride;
@@ -246,7 +261,7 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
 
     uint8_t pbuf[1024];
     struct spa_pod_builder bld = SPA_POD_BUILDER_INIT(pbuf, sizeof(pbuf));
-    const struct spa_pod *params[2];
+    const struct spa_pod *params[3];
     uint32_t stride = v->fmt.size.width * 4;
     params[0] = spa_pod_builder_add_object(&bld,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
@@ -259,7 +274,11 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
         SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
         SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
         SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header)));
-    pw_stream_update_params(v->stream, params, 2);
+    params[2] = spa_pod_builder_add_object(&bld,
+        SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop),
+        SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_region)));
+    pw_stream_update_params(v->stream, params, 3);
 }
 
 static void on_state_changed(void *userdata, enum pw_stream_state old,

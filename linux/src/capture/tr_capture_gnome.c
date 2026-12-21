@@ -11,6 +11,7 @@
  * streaming across those events without reconnecting.
  */
 
+#include "capture/tr_game_window.h"
 #include "capture/tr_capture_alt.h"
 #include "tr_desktop.h"
 
@@ -64,6 +65,8 @@ typedef struct {
     atomic_bool     reopen;
 
     tr_mutter_session_t *sess;   /* supervisor thread only */
+
+    uint64_t window; /* supervisor thread only: the game window streamed, 0 = a monitor */
     tr_pw_video_t       *video;  /* guarded by mu for settle */
 } gcap_t;
 
@@ -99,6 +102,29 @@ static void close_stream(gcap_t *g) {
         tr_mutter_session_unref(g->sess);
         g->sess = NULL;
     }
+}
+
+/* Stream the focused game window; the previous stream stays until the new one is up. */
+static bool open_window(gcap_t *g, uint64_t win) {
+    int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
+    tr_mutter_session_t *s = tr_mutter_session_open_window(mode);
+    if (!s) return false;
+    tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps };
+    tr_pw_video_t *v = tr_pw_video_create(&cfg);
+    if (!v) {
+        tr_mutter_session_unref(s);
+        return false;
+    }
+    close_stream(g);
+    g->sess = s;
+    g->window = win;
+    tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
+    tr_pw_video_set_sink(v, g->on_frame, g->userdata);
+    pthread_mutex_lock(&g->mu);
+    g->video = v;
+    pthread_mutex_unlock(&g->mu);
+    fprintf(stderr, "[tailremote] capture: streaming window 0x%llx only\n", (unsigned long long)win);
+    return true;
 }
 
 static bool open_stream(gcap_t *g) {
@@ -144,7 +170,7 @@ static bool stream_broken(gcap_t *g) {
 static void *supervisor_main(void *arg) {
     gcap_t *g = (gcap_t *)arg;
     int backoff_ms = 250;
-    bool opened = open_stream(g);
+    bool opened = !tr_capture_game_window() && open_stream(g);
     pthread_mutex_lock(&g->mu);
     while (!g->stop) {
         struct timespec ts;
@@ -158,6 +184,27 @@ static void *supervisor_main(void *arg) {
         pthread_mutex_unlock(&g->mu);
 
         bool want_reopen = atomic_exchange(&g->reopen, false);
+        if (!g->is_virtual && tr_capture_game_window()) {
+            /* Never the monitor: nothing is shown until Steam or the game has a window in front. */
+            if (opened && (want_reopen || stream_broken(g))) {
+                close_stream(g);
+                opened = false;
+                g->window = 0;
+            }
+            uint64_t win = tr_game_window_focused(opened ? g->window : 0);
+            if (win && (!opened || win != g->window) && open_window(g, win)) opened = true;
+            if (opened && g->video) {
+                int w = 0, h = 0;
+                tr_pw_video_get_size(g->video, &w, &h);
+                tr_mutter_session_set_stream_size(g->sess, w, h);
+            }
+            pthread_mutex_lock(&g->mu);
+            continue;
+        }
+        if (opened && g->window) {
+            want_reopen = true; /* back to remote desktop */
+            g->window = 0;
+        }
         if (opened && (want_reopen || stream_broken(g))) {
             if (!want_reopen) {
                 fprintf(stderr, "[tailremote] gnome capture: stream for %s lost, reopening\n",

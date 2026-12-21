@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_steam.h"
+#include "capture/tr_game_window.h"
 #include "tr_steam_tasks.h"
 #include "input/tr_gamepad.h"
 #include "input/tr_steamdeck.h"
@@ -561,6 +562,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             if (s->rtc) tailrtc_send_datachannel(s->rtc, m, strlen(m));
             fprintf(stderr, "[tailremote] steam: app %s asked for, but the host is running %s; asked the viewer\n", appid, running);
             atomic_store(&g_viewer_busy, true);
+            ok = false;
+        } else if (tr_capture_set_game_window(true), false) {
             ok = false;
         } else if (running[0] && strcmp(running, appid) == 0) {
             ok = true; /* already running: the watch reports it at once */

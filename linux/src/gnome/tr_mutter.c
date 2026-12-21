@@ -35,6 +35,8 @@ bool tr_mutter_available(void) { return false; }
 int tr_mutter_list_displays(tr_display_t *o, int m) { (void)o; (void)m; return -1; }
 tr_mutter_session_t *tr_mutter_session_open(const char *c, int m) { (void)c; (void)m; return NULL; }
 tr_mutter_session_t *tr_mutter_session_open_input_only(void) { return NULL; }
+tr_mutter_session_t *tr_mutter_session_open_window(int m) { (void)m; return NULL; }
+void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h) { (void)s; (void)w; (void)h; }
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { (void)s; return 0; }
 bool tr_mutter_session_closed(tr_mutter_session_t *s) { (void)s; return true; }
 void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) { (void)s; *w = 0; *h = 0; }
@@ -461,7 +463,10 @@ static tr_mutter_session_t *session_open_impl(const char *connector, int cursor_
         snprintf(s->sc_path, sizeof(s->sc_path), "%s", path);
         reply = sd_bus_message_unref(reply);
 
-        if (connector && connector[0]) {
+        if (connector && strcmp(connector, "@window") == 0) {
+            /* No window-id: Mutter records the focused window. */
+            r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordWindow");
+        } else if (connector && connector[0]) {
             r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordMonitor");
             if (r >= 0) r = sd_bus_message_append(msg, "s", connector);
             snprintf(s->connector, sizeof(s->connector), "%s", connector);
@@ -535,12 +540,24 @@ tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mo
     return session_open_impl(connector, cursor_mode, true);
 }
 
+tr_mutter_session_t *tr_mutter_session_open_window(int cursor_mode) {
+    return session_open_impl("@window", cursor_mode, true);
+}
+
 tr_mutter_session_t *tr_mutter_session_open_input_only(void) {
     return session_open_impl(NULL, TR_MUTTER_CURSOR_HIDDEN, false);
 }
 
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { return s ? s->node_id : 0; }
 bool tr_mutter_session_closed(tr_mutter_session_t *s) { return !s || atomic_load(&s->closed); }
+
+void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h) {
+    if (!s || w <= 0 || h <= 0) return;
+    pthread_mutex_lock(&s->mu);
+    s->stream_w = w;
+    s->stream_h = h;
+    pthread_mutex_unlock(&s->mu);
+}
 
 void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) {
     int ww = 0, hh = 0;
