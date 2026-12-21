@@ -68,6 +68,17 @@ void tr_steamdeck_from_gamepad(const tr_gamepad_state_t *st, uint8_t out[TR_DECK
     put_le16(out + 54, st->axes[3] == -32768 ? 32767 : -st->axes[3]);
 }
 
+static const uint8_t *strip_id(const uint8_t *d, size_t *len);
+
+bool tr_steamdeck_haptic(const uint8_t *d, size_t len, uint8_t out[TR_DECK_REPORT]) {
+    d = strip_id(d, &len);
+    /* Trackpad pulse, haptic command, rumble (SDL's controller_constants.h). */
+    if (!d || len < 2 || (d[0] != 0x8F && d[0] != 0xEA && d[0] != 0xEB)) return false;
+    memset(out, 0, TR_DECK_REPORT);
+    memcpy(out, d, len < TR_DECK_REPORT ? len : TR_DECK_REPORT);
+    return true;
+}
+
 /* Skip a leading report-ID byte (0) that hidraw clients may include. */
 static const uint8_t *strip_id(const uint8_t *d, size_t *len) {
     if (d && *len == TR_DECK_REPORT + 1 && d[0] == 0) {
@@ -135,6 +146,8 @@ struct tr_steamdeck {
     uint8_t state[TR_DECK_REPORT]; /* what is repeated while no raw reports arrive */
     uint32_t counter;
     uint64_t raw_ms; /* last raw report from the viewer */
+    tr_deck_haptic_fn haptic_fn;
+    void *haptic_ctx;
 };
 
 static uint64_t now_ms(void) {
@@ -200,6 +213,12 @@ static void *deck_thread(void *arg) {
             reply.u.set_report_reply.id = ev.u.set_report.id;
             reply.u.set_report_reply.err = 0;
             uhid_write(d, &reply);
+            uint8_t h[TR_DECK_REPORT];
+            if (d->haptic_fn && tr_steamdeck_haptic(ev.u.set_report.data, len, h)) d->haptic_fn(d->haptic_ctx, h);
+        } else if (ev.type == UHID_OUTPUT) {
+            uint8_t h[TR_DECK_REPORT];
+            size_t len = ev.u.output.size > sizeof(ev.u.output.data) ? sizeof(ev.u.output.data) : ev.u.output.size;
+            if (d->haptic_fn && tr_steamdeck_haptic(ev.u.output.data, len, h)) d->haptic_fn(d->haptic_ctx, h);
         } else if (ev.type == UHID_GET_REPORT) {
             reply.type = UHID_GET_REPORT_REPLY;
             reply.u.get_report_reply.id = ev.u.get_report.id;
@@ -291,6 +310,14 @@ void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st) {
     pthread_mutex_unlock(&d->mu);
 }
 
+void tr_steamdeck_set_haptics(tr_steamdeck_t *d, tr_deck_haptic_fn fn, void *ctx) {
+    if (!d) return;
+    pthread_mutex_lock(&d->mu);
+    d->haptic_fn = fn;
+    d->haptic_ctx = ctx;
+    pthread_mutex_unlock(&d->mu);
+}
+
 void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *attrs, size_t attrs_len,
                           const uint8_t *serial, size_t serial_len) {
     if (!d || !attrs || !serial || attrs_len != TR_DECK_REPORT || serial_len != TR_DECK_REPORT) return;
@@ -331,6 +358,7 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *a, size_t al, const uint8_t *
 }
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *r, size_t l) { (void)d; (void)r; (void)l; }
 void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st) { (void)d; (void)st; }
+void tr_steamdeck_set_haptics(tr_steamdeck_t *d, tr_deck_haptic_fn fn, void *ctx) { (void)d; (void)fn; (void)ctx; }
 void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *a, size_t al, const uint8_t *s, size_t sl) {
     (void)d; (void)a; (void)al; (void)s; (void)sl;
 }

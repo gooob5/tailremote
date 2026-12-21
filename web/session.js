@@ -407,7 +407,8 @@ export function initSession({
               receiveHostUpdate(msg.update);
               return;
             }
-            if (msg?.type === 'game-state' && current === session) { window.dispatchEvent(new CustomEvent('tailremote-game-state', { detail: msg })); return; }
+            if (msg?.type === 'deck-haptic') { const q = (window.__trHaptics ||= []); if (q.push(String(msg.data)) > 32) q.shift(); return; }
+          if (msg?.type === 'game-state' && current === session) { window.dispatchEvent(new CustomEvent('tailremote-game-state', { detail: msg })); return; }
             if (msg?.type === 'game-started' && current === session) { window.dispatchEvent(new Event('tailremote-game-started')); return; }
             if (msg?.type === 'game-ended' && current === session) { window.dispatchEvent(new Event('tailremote-game-ended')); return; }
             if (msg?.type === 'direction-switched') {

@@ -493,12 +493,22 @@ static void *app_watch_thread(void *arg) {
     return NULL;
 }
 
+static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
+    tr_session_t *s = (tr_session_t *)ctx;
+    char m[64 + 2 * TR_DECK_REPORT];
+    int n = snprintf(m, sizeof(m), "{\"type\":\"deck-haptic\",\"data\":\"");
+    for (int i = 0; i < TR_DECK_REPORT; i++) n += snprintf(m + n, sizeof(m) - (size_t)n, "%02x", report[i]);
+    n += snprintf(m + n, sizeof(m) - (size_t)n, "\"}");
+    if (s->rtc && atomic_load(&s->connected)) tailrtc_send_datachannel(s->rtc, m, (size_t)n);
+}
+
 /* The one controller a game sees: a virtual Steam Deck (28DE:1205), made when the
  * session starts so it is there before the game. */
 void tr_host_controller_start(tr_session_t *s) {
     pthread_mutex_lock(&s->media_mu);
     if (!s->steamdeck && !atomic_load(&s->tearing_down)) {
         if (tr_steamdeck_available()) s->steamdeck = tr_steamdeck_create(NULL, 0, NULL, 0);
+        tr_steamdeck_set_haptics(s->steamdeck, send_haptic, s);
         if (s->steamdeck) fprintf(stderr, "[tailremote] controller: virtual Steam Deck 28DE:1205 created\n");
         else fprintf(stderr, "[tailremote] controller: 28DE:1205 could not be created (/dev/uhid)\n");
     }
@@ -854,6 +864,7 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tr_capture_stop(cap);
         tr_capture_destroy(cap);
     }
+    tr_steamdeck_set_haptics(s->steamdeck, NULL, NULL); /* it sends through rtc */
     if (s->rtc) {
         tailrtc_destroy(s->rtc);
         s->rtc = NULL;

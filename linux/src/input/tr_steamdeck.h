@@ -53,5 +53,11 @@ void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *attrs, size_t attrs_
 /* A viewer without raw reports: its standard gamepad state as a Deck report.
  * Ignored while raw reports are arriving. */
 void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st);
+/* Haptic and rumble commands Steam sends to the virtual controller, to be
+ * replayed on the real one. fn runs on the controller's thread; NULL stops. */
+typedef void (*tr_deck_haptic_fn)(void *ctx, const uint8_t report[TR_DECK_REPORT]);
+void tr_steamdeck_set_haptics(tr_steamdeck_t *d, tr_deck_haptic_fn fn, void *ctx);
+/* Pure: is this written report one of those commands? out gets it without a report ID. */
+bool tr_steamdeck_haptic(const uint8_t *d, size_t len, uint8_t out[TR_DECK_REPORT]);
 /* Pure: the Deck state report (without packet counter) for a standard gamepad. */
 void tr_steamdeck_from_gamepad(const tr_gamepad_state_t *st, uint8_t out[TR_DECK_REPORT]);
