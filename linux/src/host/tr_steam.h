@@ -61,6 +61,13 @@ int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int m
 int tr_steam_close_session(void);
 bool tr_steam_launch_app(const char *appid);
 
+/* The process's SteamGameId (not "" or "0"). The whole environment is read:
+ * Steam/Proton environments are far larger than one buffer. */
+bool tr_steam_proc_gameid(const char *proc_dir, const char *pid, char *out, size_t cap);
+/* A non-Steam shortcut's 64-bit game id gives the 32-bit app id that Steam's
+ * client and logs use (returns true); any other id is copied unchanged. */
+bool tr_steam_client_appid(const char *gameid, char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

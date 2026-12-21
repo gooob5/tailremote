@@ -280,7 +280,7 @@ export function initSession({
     }
   }
 
-  function retire(session, pageExit = false) {
+  function retire(session, pageExit = false, userExit = false) {
     if (!session) return;
     session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
@@ -291,7 +291,7 @@ export function initSession({
     }
     session.pc.close();
     if (session.id) {
-      const path = '/api/sessions/' + encodeURIComponent(session.id);
+      const path = '/api/sessions/' + encodeURIComponent(session.id) + (userExit ? '?exit=1' : '');
       fetch(path, { method: 'DELETE', keepalive: pageExit }).catch(() => {});
     }
   }
@@ -309,9 +309,9 @@ export function initSession({
     $('sound').disabled = true;
   };
 
-  retireOnPageHide = () => {
+  retireOnPageHide = (userExit = false) => {
     ++version;
-    retire(current, true);
+    retire(current, true, userExit === true);
     current = null;
     resetRemoteCursor();
   };

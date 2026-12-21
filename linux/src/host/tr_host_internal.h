@@ -169,6 +169,9 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
 void tr_host_teardown_session_resources(tr_session_t *s);
+/* The viewer pressed Exit / a new viewer or launch replaces that. */
+void tr_host_viewer_exit(void);
+void tr_host_viewer_new(void);
 void tr_host_game_session_left(tr_host_t *host);
 /* Same teardown for a viewer that vanished: its game keeps running. */
 void tr_host_teardown_session_lost(tr_session_t *s);

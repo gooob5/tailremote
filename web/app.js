@@ -674,7 +674,7 @@ function startViewer() {
     navigator.keyboard?.unlock?.();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     beginSelection();
-    retireOnPageHide(); // session ended on the host before we leave
+    retireOnPageHide(true); // session ended on the host before we leave
     if (returnUrl) {
       location.assign(returnUrl);
       return;

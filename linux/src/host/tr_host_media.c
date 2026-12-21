@@ -305,6 +305,17 @@ static void task_send(void *h, const char *m) { watch_send((tr_host_t *)h, m); }
 /* Busy: the viewer chose to quit the host's running game for its own; start it once that one has gone. */
 static atomic_bool g_launch_after_quit;
 static atomic_bool g_viewer_started; /* a viewer started the game the host runs */
+static atomic_bool g_exit_requested; /* the viewer chose Exit: close the game and Big Picture */
+static atomic_bool g_viewer_busy;    /* the viewer was only told the host is busy: its Exit is a cancel */
+
+void tr_host_viewer_exit(void) {
+    if (!atomic_load(&g_viewer_busy)) atomic_store(&g_exit_requested, true);
+}
+
+void tr_host_viewer_new(void) {
+    atomic_store(&g_exit_requested, false);
+    atomic_store(&g_viewer_busy, false);
+}
 /* Each launch from a viewer gets a new watch generation: an older watch (and its cancel)
  * stops as soon as a newer launch starts, so it can never touch the new game. */
 static atomic_int g_watch_gen;
@@ -315,27 +326,13 @@ static int signal_app_procs(const char *appid, int sig) {
     DIR *d = opendir("/proc");
     if (!d || !appid[0]) { if (d) closedir(d); return 0; }
     struct dirent *e;
-    char p[300], buf[8192], want[48];
+    char id[24];
     int n = 0;
-    snprintf(want, sizeof(want), "SteamGameId=%s", appid);
-    size_t wl = strlen(want);
     while ((e = readdir(d))) {
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-        snprintf(p, sizeof(p), "/proc/%s/environ", e->d_name);
-        FILE *f = fopen(p, "r");
-        if (!f) continue;
-        size_t len = fread(buf, 1, sizeof(buf), f);
-        fclose(f);
-        for (size_t i = 0; i < len;) {
-            const char *v = buf + i;
-            size_t vl = strnlen(v, len - i);
-            if (vl == wl && memcmp(v, want, wl) == 0) {
-                n++;
-                if (sig) kill((pid_t)atoi(e->d_name), sig);
-                break;
-            }
-            i += vl + 1;
-        }
+        if (!tr_steam_proc_gameid("/proc", e->d_name, id, sizeof(id)) || strcmp(id, appid) != 0) continue;
+        n++;
+        if (sig) kill((pid_t)atoi(e->d_name), sig);
     }
     closedir(d);
     return n;
@@ -382,12 +379,14 @@ static void *app_watch_thread(void *arg) {
     time_t started_at = 0;
     long long done = 0, total = 0;
     int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
-    if (is_native_app(appid)) st = 1; /* no Steam install record: it's ready */
+    char cid[24];
+    if (is_native_app(appid) || tr_steam_client_appid(appid, cid, sizeof(cid))) st = 1; /* no Steam install record: it's ready */
     bool waiting = st != 1, seen = false;
     int gone = 0, cancel_ticks = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
     atomic_store(&g_steam_waiting, false);
+    atomic_store(&g_steam_shader_step, false);
     if (st == 0 && trsteam_run("status", appid, sst, sizeof(sst)) && strstr(sst, "\"installed\":true")) {
         /* No manifest found where we looked, but the host's Steam says it's installed: trust Steam. */
         fprintf(stderr, "[tailremote] steam: app %s has no manifest in the libraries read, but Steam says installed\n", appid);
@@ -443,7 +442,8 @@ static void *app_watch_thread(void *arg) {
             snprintf(last_sst, sizeof(last_sst), "%s", sst);
             watch_send(host, sst);
         }
-        int sp = seen ? 0 : shader_procs(0);
+        /* Only during this launch's own shader step: Steam also processes shaders in the background. */
+        int sp = seen || !atomic_load(&g_steam_shader_step) ? 0 : shader_procs(0);
         if (sp > 0 && !shaders) {
             shaders = true;
             watch_send(host, "{\"type\":\"game-state\",\"state\":\"shaders\"}");
@@ -544,11 +544,13 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         bool force = tr_jv_bool(tr_jv_get(root, "force"), false);
         bool ok;
         (void)tr_steam_running_appid(running, sizeof(running));
+        tr_host_viewer_new();
         if (running[0] && strcmp(running, appid) != 0 && !force) {
             char m[200];
             snprintf(m, sizeof(m), "{\"type\":\"game-state\",\"state\":\"busy\",\"running\":\"%s\"}", running);
             if (s->rtc) tailrtc_send_datachannel(s->rtc, m, strlen(m));
             fprintf(stderr, "[tailremote] steam: app %s asked for, but the host is running %s; asked the viewer\n", appid, running);
+            atomic_store(&g_viewer_busy, true);
             ok = false;
         } else if (running[0] && strcmp(running, appid) == 0) {
             ok = true; /* already running: the watch reports it at once */
@@ -607,9 +609,14 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
  } else if (strcmp(type, "audio-gain") == 0) {
         tr_audio_set_gain(s->audio, tr_jv_num(tr_jv_get(root, "gain"), 1.0));
     } else if (strcmp(type, "steam-close-game") == 0) {
-        if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
-        int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
-        fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
+        if (atomic_load(&g_viewer_busy)) {
+            fprintf(stderr, "[tailremote] steam: close ignored: the viewer never joined the host's game\n");
+        } else {
+            tr_host_viewer_exit();
+            if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
+            int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
+            fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
+        }
     } else if (strcmp(type, "gamepad-off") == 0) {
         int64_t idx = tr_jv_i64(tr_jv_get(root, "index"), -1);
         if (idx >= 0 && idx < TR_GAMEPAD_MAX) tr_gamepads_remove(s->gamepads, (unsigned)idx);
@@ -767,7 +774,8 @@ void tr_host_teardown_session_lost(tr_session_t *s) {
 
 void tr_host_game_session_left(tr_host_t *host) {
     if (!host) return;
-    if (t_viewer_lost) {
+    const bool exit_asked = atomic_load(&g_exit_requested);
+    if (t_viewer_lost && !exit_asked) {
         /* Remote Play parity: a viewer that vanished (Deck asleep, network drop) leaves its
          * game running; it picks the game back up when it reconnects. */
         bool active;
@@ -797,7 +805,9 @@ void tr_host_game_session_left(tr_host_t *host) {
     pthread_mutex_unlock(&host->mu);
     if (stopping || others) return;
     char running[24] = "";
-    if (!atomic_exchange(&g_viewer_started, false) && tr_steam_running_appid(running, sizeof(running))) {
+    const bool started = atomic_exchange(&g_viewer_started, false);
+    atomic_store(&g_exit_requested, false);
+    if (!exit_asked && !started && tr_steam_running_appid(running, sizeof(running))) {
         fprintf(stderr, "[tailremote] steam: viewer left without starting a game; the host's game %s left running\n", running);
         if (wake) tr_host_wake_reaper(host);
         return;

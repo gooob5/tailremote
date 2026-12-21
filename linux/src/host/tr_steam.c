@@ -239,6 +239,70 @@ bool tr_steam_running_in(const char *proc_dir) {
 
 bool tr_steam_running(void) { return tr_steam_running_in("/proc"); }
 
+bool tr_steam_proc_gameid(const char *proc_dir, const char *pid, char *out, size_t cap) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s/environ", proc_dir, pid);
+    FILE *f = fopen(path, "r"); /* only readable for this user's own processes */
+    if (!f) return false;
+    char *v = NULL;
+    size_t n = 0;
+    bool hit = false;
+    while (!hit && getdelim(&v, &n, '\0', f) > 0) {
+        if (strncmp(v, "SteamGameId=", 12) == 0 && v[12] && strcmp(v + 12, "0") != 0 && strlen(v + 12) < cap) {
+            strcpy(out, v + 12);
+            hit = true;
+        }
+    }
+    free(v);
+    fclose(f);
+    return hit;
+}
+
+bool tr_steam_client_appid(const char *gameid, char *out, size_t cap) {
+    unsigned long long id = strtoull(gameid, NULL, 10);
+    bool shortcut = id > 0xffffffffULL && (id & 0xffffffffULL) == 0x02000000ULL;
+    if (shortcut) snprintf(out, cap, "%llu", id >> 32);
+    else snprintf(out, cap, "%s", gameid);
+    return shortcut;
+}
+
+/* Games that ignore the polite request are ended after a grace period. */
+#define KILL_AFTER_S 25
+#define KILL_MAX 256
+typedef struct { int n; int pid[KILL_MAX]; char id[KILL_MAX][24]; } kill_list_t;
+
+static void *kill_late_thread(void *p) {
+    kill_list_t *k = (kill_list_t *)p;
+    sleep(KILL_AFTER_S);
+    int n = 0;
+    for (int i = 0; i < k->n; i++) {
+        char pid[16], id[24];
+        snprintf(pid, sizeof(pid), "%d", k->pid[i]);
+        /* Same pid still carrying the same game id: not a reused pid or a new game. */
+        if (tr_steam_proc_gameid("/proc", pid, id, sizeof(id)) && strcmp(id, k->id[i]) == 0 &&
+            kill((pid_t)k->pid[i], SIGKILL) == 0)
+            n++;
+    }
+    if (n) fprintf(stderr, "[tailremote] steam: forced %d game process(es) that did not close\n", n);
+    free(k);
+    return NULL;
+}
+
+static void kill_late(void) {
+    kill_list_t *k = (kill_list_t *)calloc(1, sizeof(*k));
+    if (!k) return;
+    k->n = tr_steam_signal_games_in("/proc", 0, k->pid, KILL_MAX);
+    if (k->n > KILL_MAX) k->n = KILL_MAX;
+    for (int i = 0; i < k->n; i++) {
+        char pid[16];
+        snprintf(pid, sizeof(pid), "%d", k->pid[i]);
+        (void)tr_steam_proc_gameid("/proc", pid, k->id[i], sizeof(k->id[i]));
+    }
+    pthread_t th;
+    if (!k->n || pthread_create(&th, NULL, kill_late_thread, k) != 0) { free(k); return; }
+    pthread_detach(th);
+}
+
 int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max) {
     DIR *d = opendir(proc_dir);
     if (!d) return 0;
@@ -248,21 +312,8 @@ int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int m
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
         long pid = strtol(e->d_name, NULL, 10);
         if (pid <= 1 || pid == (long)getpid()) continue;
-        char path[300];
-        snprintf(path, sizeof(path), "%s/%s/environ", proc_dir, e->d_name);
-        FILE *f = fopen(path, "r"); /* only readable for this user's own processes */
-        if (!f) continue;
-        char buf[8192];
-        size_t len = fread(buf, 1, sizeof(buf), f);
-        fclose(f);
-        bool game = false;
-        for (size_t i = 0; i < len;) {
-            const char *v = buf + i;
-            size_t vl = strnlen(v, len - i);
-            if (strncmp(v, "SteamGameId=", 12) == 0 && v[12] != '\0' && strcmp(v + 12, "0") != 0) game = true;
-            i += vl + 1;
-        }
-        if (!game) continue;
+        char id[24];
+        if (!tr_steam_proc_gameid(proc_dir, e->d_name, id, sizeof(id))) continue;
         if (sig > 0 && kill((pid_t)pid, sig) != 0) continue;
         if (pids_out && n < max) pids_out[n] = (int)pid;
         n++;
@@ -272,6 +323,7 @@ int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int m
 }
 
 int tr_steam_close_session(void) {
+    kill_late();
     int n = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
     char exe[512];
     const char *argv[6];
@@ -281,6 +333,6 @@ int tr_steam_close_session(void) {
         argv[argc - 1] = "steam://close/bigpicture";
         (void)spawn_detached(argv);
     }
-    fprintf(stderr, "[tailremote] steam: viewer left; asked %d game process(es) and Big Picture to close\n", n);
+    fprintf(stderr, "[tailremote] steam: session over; asked %d game process(es) and Big Picture to close\n", n);
     return n;
 }

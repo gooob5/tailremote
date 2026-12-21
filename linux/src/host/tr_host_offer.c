@@ -469,6 +469,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
      * reload, must not pull a running game back to the menu. */
     if (published && others_active == 0 && (launch_steam || tr_settings_load_steam_on_connect())) {
         pthread_mutex_lock(&host->mu);
+        tr_host_viewer_new();
         host->game_active = true; /* kept across the viewer switching to its own display */
         pthread_mutex_unlock(&host->mu);
         /* Reconnecting to a game that kept running: leave it in front, as Remote Play does. */

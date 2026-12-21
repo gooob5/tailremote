@@ -17,6 +17,8 @@
 #include <stdatomic.h>
 /* Steam on the host is waiting on the user (a launch question shown on the viewer). */
 static atomic_bool g_steam_waiting;
+/* Steam's current launch step is the shader pre-processing one. */
+static atomic_bool g_steam_shader_step;
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +27,7 @@ static atomic_bool g_steam_waiting;
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
+#include "tr_steam.h"
 
 typedef void (*tr_task_send_fn)(void *ctx, const char *json);
 
@@ -119,25 +122,10 @@ static bool tr_steam_running_appid(char *out, size_t cap) {
     DIR *d = opendir("/proc");
     if (!d) return false;
     struct dirent *e;
-    char p[300], buf[8192];
     out[0] = 0;
     while (!out[0] && (e = readdir(d))) {
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-        snprintf(p, sizeof(p), "/proc/%s/environ", e->d_name);
-        FILE *f = fopen(p, "r");
-        if (!f) continue;
-        size_t len = fread(buf, 1, sizeof(buf), f);
-        fclose(f);
-        for (size_t i = 0; i < len;) {
-            const char *v = buf + i;
-            size_t vl = strnlen(v, len - i);
-            if (strncmp(v, "SteamGameId=", 12) == 0 && v[12] && strcmp(v + 12, "0") != 0 && vl - 12 < cap) {
-                memcpy(out, v + 12, vl - 12);
-                out[vl - 12] = 0;
-                break;
-            }
-            i += vl + 1;
-        }
+        if (!tr_steam_proc_gameid("/proc", e->d_name, out, cap)) out[0] = 0;
     }
     closedir(d);
     return out[0] != 0;
@@ -200,7 +188,7 @@ static void *tr_steam_tasks_thread(void *p) {
     char path[600], line[1024], msg[400];
     tr_steam_task_state_t t;
     memset(&t, 0, sizeof(t));
-    snprintf(t.appid, sizeof(t.appid), "%s", a->appid);
+    (void)tr_steam_client_appid(a->appid, t.appid, sizeof(t.appid)); /* the log names shortcuts by it */
     FILE *f = NULL;
     long off = 0;
     if (tr_steam_console_log_path(path, sizeof(path)) && (f = fopen(path, "r"))) {
@@ -226,7 +214,11 @@ static void *tr_steam_tasks_thread(void *p) {
             if (!strchr(line, '\n')) { fseek(f, -(long)strlen(line), SEEK_CUR); break; } /* partial: retry */
             time_t lt = tr_steam_line_time(line);
             if (lt && lt < t0 - 3) continue; /* an earlier launch's steps, still in the backlog */
-            if (tr_steam_task_line(&t, line)) changed = true;
+            if (!tr_steam_task_line(&t, line)) continue;
+            changed = true;
+            atomic_store(&g_steam_shader_step, strcmp(t.task, "ProcessingShaderCache") == 0);
+            /* Steam "waits" on its own shader step: progress, not a question for the user. */
+            if (strcmp(t.task, "ProcessingShaderCache") == 0) t.waiting = false;
         }
         clearerr(f);
         if (changed && (t.waiting != last_wait || strcmp(t.task, last_task) != 0)) {
