@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -238,6 +239,19 @@ bool tr_steam_running_in(const char *proc_dir) {
 }
 
 bool tr_steam_running(void) { return tr_steam_running_in("/proc"); }
+
+void tr_steam_fps_cap(int fps) {
+    static atomic_int last = -1;
+    const char *home = getenv("HOME");
+    char path[512];
+    if (atomic_exchange(&last, fps) == fps || !home) return;
+    snprintf(path, sizeof(path), "%s/.config/tailremote/mangohud.conf", home);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "no_display\nfps_limit=%d\n", fps);
+    fclose(f);
+    fprintf(stderr, "[tailremote] steam: game frame limit %d\n", fps);
+}
 
 bool tr_steam_proc_gameid(const char *proc_dir, const char *pid, char *out, size_t cap) {
     char path[300];

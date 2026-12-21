@@ -878,5 +878,12 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
     pthread_mutex_unlock(&s->media_mu);
     pthread_mutex_destroy(&s->media_mu);
     tr_host_game_session_left(s->host);
+    if (s->host) {
+        bool watching = false;
+        pthread_mutex_lock(&s->host->mu);
+        for (int i = 0; i < TR_MAX_SESSIONS; ++i) watching = watching || s->host->sessions[i] != NULL;
+        pthread_mutex_unlock(&s->host->mu);
+        if (!watching) tr_steam_fps_cap(0);
+    }
     free(s);
 }

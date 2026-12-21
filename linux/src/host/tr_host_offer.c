@@ -467,6 +467,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (need_wake) tr_host_wake_reaper(host);
 
     if (published) tr_capture_set_game_window(launch_steam || tr_settings_load_steam_on_connect());
+    if (published && quick_leave) tr_steam_fps_cap(60);
 
     /* Game streaming: the controller is plugged in before anything is launched. */
     if (published && quick_leave) tr_host_controller_start(s);
