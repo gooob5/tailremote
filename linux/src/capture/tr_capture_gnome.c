@@ -104,30 +104,6 @@ static void close_stream(gcap_t *g) {
     }
 }
 
-/* Stream the focused game window; the previous stream stays until the new one is up. */
-static bool open_window(gcap_t *g, uint64_t win) {
-    int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
-    tr_mutter_session_t *s = tr_mutter_session_open_window(mode);
-    if (!s) return false;
-    tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps,
-                              .constant_rate = true };
-    tr_pw_video_t *v = tr_pw_video_create(&cfg);
-    if (!v) {
-        tr_mutter_session_unref(s);
-        return false;
-    }
-    close_stream(g);
-    g->sess = s;
-    g->window = win;
-    tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
-    tr_pw_video_set_sink(v, g->on_frame, g->userdata);
-    pthread_mutex_lock(&g->mu);
-    g->video = v;
-    pthread_mutex_unlock(&g->mu);
-    fprintf(stderr, "[tailremote] capture: streaming window 0x%llx only\n", (unsigned long long)win);
-    return true;
-}
-
 static bool open_stream(gcap_t *g) {
     if (g->is_virtual) {
         return tr_mutter_virtual_set_sink(g->display_id, g->on_frame, g->userdata) == 0;
@@ -143,6 +119,7 @@ static bool open_stream(gcap_t *g) {
         .node_id = tr_mutter_session_node_id(s),
         .pw_fd = -1,
         .target_fps = g->fps,
+        .constant_rate = tr_capture_game_window(), /* a still game screen keeps its frame rate */
     };
     tr_pw_video_t *v = tr_pw_video_create(&cfg);
     if (!v) {
@@ -168,6 +145,18 @@ static bool stream_broken(gcap_t *g) {
     return bad;
 }
 
+/* While Steam or the game is not in front the viewer still needs video, or it gives up: send black. */
+static void send_black(gcap_t *g) {
+    enum { W = 1280, H = 800 };
+    static uint8_t black[W * H * 4];
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    tr_frame_t f = { .width = W, .height = H, .stride = W * 4, .drm_format = 0x34325258u /* XR24 */,
+                     .dmabuf_fd = -1, .shm_data = black, .shm_size = sizeof(black),
+                     .pts_us = (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000 };
+    if (g->on_frame) g->on_frame(&f, g->userdata);
+}
+
 static void *supervisor_main(void *arg) {
     gcap_t *g = (gcap_t *)arg;
     int backoff_ms = 250;
@@ -176,7 +165,7 @@ static void *supervisor_main(void *arg) {
     while (!g->stop) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
-        int wait_ms = opened ? 300 : backoff_ms;
+        int wait_ms = opened ? 300 : !g->is_virtual && tr_capture_game_window() ? 33 : backoff_ms;
         ts.tv_nsec += (long)(wait_ms % 1000) * 1000000L;
         ts.tv_sec += wait_ms / 1000 + ts.tv_nsec / 1000000000L;
         ts.tv_nsec %= 1000000000L;
@@ -186,24 +175,28 @@ static void *supervisor_main(void *arg) {
 
         bool want_reopen = atomic_exchange(&g->reopen, false);
         if (!g->is_virtual && tr_capture_game_window()) {
-            /* Never the monitor: nothing is shown until Steam or the game has a window in front. */
-            if (opened && (!g->window || want_reopen || stream_broken(g))) { /* never keep a monitor */
+            /* Nothing is shown until Steam or the game is in front, so the desktop never flashes by.
+             * The monitor is recorded: Mutter's window recording (RecordWindow) crashes GNOME Shell on games. */
+            if (opened && (want_reopen || stream_broken(g))) {
                 close_stream(g);
                 opened = false;
-                g->window = 0;
             }
-            uint64_t win = tr_game_window_focused(opened ? g->window : 0);
-            if (win && (!opened || win != g->window) && open_window(g, win)) opened = true;
-            /* Something else took the game's focus (a popup): give it back, or the game stalls. */
-            if (!win) {
+            uint64_t win = tr_game_window_focused(g->window);
+            if (win) {
+                g->window = win;
+                if (!opened) opened = open_stream(g);
+            } else {
+                /* Something else took the game's focus (a popup): give it back, or the game stalls. */
                 uint64_t game = tr_game_window_find();
-                if (game) tr_game_window_refocus(game);
+                if (game) {
+                    tr_game_window_refocus(game);
+                } else if (opened) {
+                    close_stream(g); /* the game has gone: not the desktop */
+                    opened = false;
+                    g->window = 0;
+                }
             }
-            if (opened && g->video) {
-                int w = 0, h = 0;
-                tr_pw_video_get_size(g->video, &w, &h);
-                tr_mutter_session_set_stream_size(g->sess, w, h);
-            }
+            if (!opened) send_black(g);
             pthread_mutex_lock(&g->mu);
             continue;
         }

@@ -27,6 +27,8 @@ static void unload(void) {
 }
 
 void tr_mic_open(void) {
+    /* Off unless TR_DECK_MIC=1: pipewire-pulse segfaulted in module-pipe-tunnel with this source loaded. */
+    if (!getenv("TR_DECK_MIC")) return;
     char path[256], cmd[512];
     pthread_mutex_lock(&g_mu);
     if (!g_on && fifo_path(path, sizeof(path))) {
