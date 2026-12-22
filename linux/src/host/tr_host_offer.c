@@ -185,6 +185,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     /* Game streaming (launch parameters mode=game, steam=1). */
     bool low_latency = tr_jv_bool(tr_jv_get(body, "lowLatency"), false);
     bool launch_steam = tr_jv_bool(tr_jv_get(body, "launchSteam"), false); bool quick_leave = tr_jv_bool(tr_jv_get(body, "quickLeave"), false) || low_latency || launch_steam;
+    /* A game or Big Picture stream; a Deck connecting to the desktop sends neither. */
+    bool game_only = tr_jv_bool(tr_jv_get(body, "gameOnly"), false) || low_latency || launch_steam;
     const char *codec_req = tr_jv_str(tr_jv_get(body, "codec"), "");
     const char *pref_codec = tr_jv_str(tr_jv_get(body, "preferredCodec"), "");
     int hevc_level = 0;
@@ -404,7 +406,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->max_capture_height = max_capture_h;
 
     /* Before the first frame: a game viewer must never be shown the desktop. */
-    tr_capture_set_game_window(quick_leave || tr_settings_load_steam_on_connect());
+    tr_capture_set_game_window(game_only || tr_settings_load_steam_on_connect());
     tr_capture_t *new_cap = tr_host_create_capture(s);
     if (!new_cap || tr_capture_start(new_cap) != 0) {
         if (new_cap) tr_capture_destroy(new_cap);

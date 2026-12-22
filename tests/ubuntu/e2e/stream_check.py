@@ -34,7 +34,7 @@ try:
     print("video", v); ok["video"] = isinstance(v, list) and v[0] > 0 and v[2] > 5  # Big Picture at rest sends few frames
     page("(()=>{const b=Array.from({length:17},()=>({pressed:false,value:0}));const p={id:'Test pad',index:0,connected:true,mapping:'standard',axes:[0,0,0,0],buttons:b,timestamp:1};navigator.getGamepads=()=>[p];window.dispatchEvent(Object.assign(new Event('gamepadconnected'),{gamepad:p}));setTimeout(()=>{b[15]={pressed:true,value:1};p.timestamp=2},200);return 1})()")
     time.sleep(2)
-    deck = sh("grep -l 'HID_PHYS=tailremote' /sys/class/hidraw/*/device/uevent")
+    deck = sh("for h in /sys/class/hidraw/hidraw*; do readlink -f $h | grep -q vhci_hcd && grep -qi '28DE:00001205' $h/device/uevent && echo $h; done")
     xbox = sh("grep -i 'xbox' /proc/bus/input/devices | grep -i tailremote")
     ok["controller is only the virtual Steam Deck"] = bool(deck) and not xbox; print("deck", deck, "| xbox pad:", xbox or "none")
     page("document.getElementById('exitButton').click()")
