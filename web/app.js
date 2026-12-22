@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
+import { saveStreamLimits, streamLimits } from './stream-settings.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js'; import { createDeskPad } from './deck-pad.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
@@ -132,9 +133,11 @@ function startViewer() {
   function streamMode(p = prefs) {
     const dataSaver = Boolean(p?.dataSaver);
     const tiers = availableFps();
+    const limits = streamLimits();
+    const fps = dataSaver ? 30 : tiers[tiers.length - 1] || 60;
     return {
-      fps: dataSaver ? 30 : tiers[tiers.length - 1] || 60,
-      maxBitrateMbps: dataSaver ? 3 : null,
+      fps: limits.fps ? Math.min(limits.fps, fps) : fps,
+      maxBitrateMbps: limits.mbps || (dataSaver ? 3 : null),
     };
   }
 
@@ -665,6 +668,19 @@ function startViewer() {
   if (launch.game || isDeckViewer(launch, screen.width, screen.height))
     startMic((frame) => current?.sendInput(frame), (e) => console.warn('microphone unavailable:', e.message));
   window.trPanel = {
+      streamSettings: () => streamLimits(),
+      // Bandwidth applies now; frame rate and resolution apply from the next stream.
+      setStreamSettings: (value) => {
+        const next = saveStreamLimits(value);
+        if (prefs) {
+          const mode = streamMode(prefs);
+          prefs.fps = mode.fps;
+          if (current?.id) api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', {
+            fps: mode.fps, maxBitrateMbps: mode.maxBitrateMbps, updateBitrate: true,
+          }).catch(() => {});
+        }
+        return next;
+      },
     send: (d) => current?.sendInput(d) ?? false,
     exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
   let launchedApp = ''; let gameRunning = false; let gameState = null;

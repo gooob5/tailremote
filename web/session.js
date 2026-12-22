@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { gameMaxSize, isDeckViewer, launch } from './launch-params.js';
 import { t } from './i18n.js';
+import { limitSize, streamLimits } from './stream-settings.js';
 import { inputSender } from './input.js';
 import {
   $,
@@ -672,6 +673,8 @@ export function initSession({
         showCursor: false,
       };
       if (prefs.dataSaver) request.maxBitrateMbps = 3;
+      const limits = streamLimits();
+      if (limits.mbps) request.maxBitrateMbps = limits.mbps;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
@@ -683,10 +686,10 @@ export function initSession({
         request.launchSteam = true;
         steamAsked = true;
       }
-      const maxSize = launch.game
+      const maxSize = limitSize(limits.height) || (launch.game
         ? gameMaxSize(launch, screen.width, screen.height, window.devicePixelRatio) ||
           resolveOfferMaxSize(touchViewer, streamGeometry, false)
-        : resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
+        : resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver)));
       if (maxSize) {
         request.maxWidth = maxSize.maxWidth;
         request.maxHeight = maxSize.maxHeight;
