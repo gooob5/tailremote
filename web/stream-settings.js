@@ -23,6 +23,14 @@ export function saveStreamLimits(value, storage = globalThis.localStorage) {
   return next;
 }
 
+// The Deck's own menu sends its choice with the stream: ?limits=fps,mbps,height.
+export function applyUrlLimits(search, storage = globalThis.localStorage) {
+  const raw = new URLSearchParams(String(search || '')).get('limits');
+  if (!/^\d{1,2},\d{1,2},\d{1,4}$/.test(raw || '')) return null;
+  const [fps, mbps, height] = raw.split(',').map(Number);
+  return saveStreamLimits({ fps, mbps, height }, storage);
+}
+
 export function limitSize(height) {
   return height ? { maxWidth: HEIGHTS[height], maxHeight: height } : null;
 }

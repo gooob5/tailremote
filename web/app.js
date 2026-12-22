@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
-import { saveStreamLimits, streamLimits } from './stream-settings.js';
+import { applyUrlLimits, saveStreamLimits, streamLimits } from './stream-settings.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js'; import { createDeskPad } from './deck-pad.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
@@ -44,6 +44,8 @@ import {
   snapshotRtcStats,
   stopSession,
 } from './session.js';
+
+try { applyUrlLimits(location.search); } catch { /* storage blocked */ }
 
 function measureViewerHz() {
   return new Promise((resolve) => {
