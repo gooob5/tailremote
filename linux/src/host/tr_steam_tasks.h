@@ -225,6 +225,7 @@ static void *tr_steam_tasks_thread(void *p) {
             if (!t.waiting || strcmp(t.task, last_task) != 0) { wait_ticks = 0; described = false; }
             last_wait = t.waiting;
             atomic_store(&g_steam_waiting, t.waiting);
+            tr_capture_set_steam_waiting(t.waiting);
             snprintf(last_task, sizeof(last_task), "%s", t.task);
             tr_steam_task_json(&t, msg, sizeof(msg));
             a->send(a->ctx, msg);

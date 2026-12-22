@@ -135,6 +135,31 @@ static bool open_stream(gcap_t *g) {
     return true;
 }
 
+/* Record the part of the screen the window covers: the window alone, without Mutter's RecordWindow,
+ * which crashes GNOME Shell on games. The previous stream stays until the new one is up. */
+static bool open_area(gcap_t *g, int x, int y, int w, int h) {
+    int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
+    tr_mutter_session_t *s = tr_mutter_session_open_area(x, y, w, h, mode);
+    if (!s) return false;
+    tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps,
+                              .constant_rate = true };
+    tr_pw_video_t *v = tr_pw_video_create(&cfg);
+    if (!v) {
+        tr_mutter_session_unref(s);
+        return false;
+    }
+    close_stream(g);
+    g->sess = s;
+    tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
+    tr_pw_video_set_sink(v, g->on_frame, g->userdata);
+    pthread_mutex_lock(&g->mu);
+    g->video = v;
+    pthread_mutex_unlock(&g->mu);
+    fprintf(stderr, "[tailremote] capture: streaming window 0x%llx, %dx%d at %d,%d\n",
+            (unsigned long long)g->window, w, h, x, y);
+    return true;
+}
+
 static bool stream_broken(gcap_t *g) {
     if (g->is_virtual) return !tr_mutter_virtual_exists(g->display_id);
     if (!g->sess) return true;
@@ -161,6 +186,7 @@ static void *supervisor_main(void *arg) {
     gcap_t *g = (gcap_t *)arg;
     int backoff_ms = 250;
     bool opened = !tr_capture_game_window() && open_stream(g);
+    int shown[4] = {0, 0, 0, 0};
     pthread_mutex_lock(&g->mu);
     while (!g->stop) {
         struct timespec ts;
@@ -175,16 +201,28 @@ static void *supervisor_main(void *arg) {
 
         bool want_reopen = atomic_exchange(&g->reopen, false);
         if (!g->is_virtual && tr_capture_game_window()) {
-            /* Nothing is shown until Steam or the game is in front, so the desktop never flashes by.
-             * The monitor is recorded: Mutter's window recording (RecordWindow) crashes GNOME Shell on games. */
+            /* Only the window of Steam's question, the game or Big Picture; black otherwise, so the
+             * desktop never shows. The area follows the window when it moves or changes size. */
             if (opened && (want_reopen || stream_broken(g))) {
                 close_stream(g);
                 opened = false;
+                memset(shown, 0, sizeof(shown));
             }
             uint64_t win = tr_game_window_focused(g->window);
+            if (!win && tr_capture_steam_waiting()) win = tr_game_window_steam();
             if (win) {
                 g->window = win;
-                if (!opened) opened = open_stream(g);
+                int r[4] = {0, 0, 0, 0};
+                bool area = tr_game_window_rect(win, &r[0], &r[1], &r[2], &r[3]);
+                if (area && (!opened || memcmp(r, shown, sizeof(r)) != 0)) {
+                    if (open_area(g, r[0], r[1], r[2], r[3])) {
+                        opened = true;
+                        memcpy(shown, r, sizeof(r));
+                    }
+                } else if (!area && !opened) {
+                    opened = open_stream(g); /* a game drawing without XWayland: the monitor */
+                }
+                if (tr_capture_steam_waiting()) tr_game_window_refocus(win);
             } else {
                 /* Something else took the game's focus (a popup): give it back, or the game stalls. */
                 uint64_t game = tr_game_window_find();
@@ -194,7 +232,13 @@ static void *supervisor_main(void *arg) {
                     close_stream(g); /* the game has gone: not the desktop */
                     opened = false;
                     g->window = 0;
+                    memset(shown, 0, sizeof(shown));
                 }
+            }
+            if (opened && g->video) {
+                int w = 0, h = 0;
+                tr_pw_video_get_size(g->video, &w, &h);
+                tr_mutter_session_set_stream_size(g->sess, w, h);
             }
             if (!opened) send_black(g);
             pthread_mutex_lock(&g->mu);

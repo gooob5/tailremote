@@ -148,7 +148,10 @@ static void *worker_main(void *arg) {
                 /* A still picture keeps the stream's frame rate, as Remote Play does. */
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
-                ts.tv_nsec += (long)(min_interval + 1000) * 1000L;
+                /* Counted from the last frame sent, so sending it does not stretch the interval. */
+                int64_t left = v->last_emit_us + min_interval + 1000 - mono_us();
+                if (left < 0) left = 0;
+                ts.tv_nsec += (long)left * 1000L;
                 ts.tv_sec  += ts.tv_nsec / 1000000000L;
                 ts.tv_nsec %= 1000000000L;
                 repeat = pthread_cond_timedwait(&v->mb_cv, &v->mb_mu, &ts) == ETIMEDOUT && !v->has_new && !v->settle_req;
@@ -178,7 +181,9 @@ static void *worker_main(void *arg) {
             v->pending.valid = false;
             v->has_new = false;
             v->last_emit_us = now;
-        } else if (!repeat) {
+        } else if (repeat) {
+            v->last_emit_us = mono_us();
+        } else {
             settle = true;
         }
         v->settle_req = false;

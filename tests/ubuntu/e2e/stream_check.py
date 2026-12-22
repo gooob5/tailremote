@@ -37,9 +37,13 @@ try:
     deck = sh("for h in /sys/class/hidraw/hidraw*; do readlink -f $h | grep -q vhci_hcd && grep -qi '28DE:00001205' $h/device/uevent && echo $h; done")
     xbox = sh("grep -i 'xbox' /proc/bus/input/devices | grep -i tailremote")
     ok["controller is only the virtual Steam Deck"] = bool(deck) and not xbox; print("deck", deck, "| xbox pad:", xbox or "none")
+    # The viewer only joined this game: leaving keeps it (Remote Play); "close the host's game" ends it.
+    page("trPanel.closeGame()"); time.sleep(3)
+    ok["joined game survives leaving"] = game.poll() is None
+    page("trPanel.closeGame(true)"); time.sleep(2)
     page("document.getElementById('exitButton').click()")
     time.sleep(7)
-    ok["exit closes game"] = game.poll() is not None
+    ok["forced close ends game"] = game.poll() is not None
     ok["screens unchanged"] = screens() == before
     print("PowerSaveMode", before[1])
 finally:

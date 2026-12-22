@@ -309,6 +309,7 @@ static atomic_bool g_launch_after_quit;
 static atomic_bool g_viewer_started; /* a viewer started the game the host runs */
 static atomic_bool g_exit_requested; /* the viewer chose Exit: close the game and Big Picture */
 static atomic_bool g_viewer_busy;    /* the viewer was only told the host is busy: its Exit is a cancel */
+static atomic_bool g_close_forced;   /* "close the host's game" pressed on purpose, even one only joined */
 
 void tr_host_viewer_exit(void) {
     if (!atomic_load(&g_viewer_busy)) atomic_store(&g_exit_requested, true);
@@ -388,6 +389,7 @@ static void *app_watch_thread(void *arg) {
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
     atomic_store(&g_steam_waiting, false);
+    tr_capture_set_steam_waiting(false);
     atomic_store(&g_steam_shader_step, false);
     if (st == 0 && trsteam_run("status", appid, sst, sizeof(sst)) && strstr(sst, "\"installed\":true")) {
         /* No manifest found where we looked, but the host's Steam says it's installed: trust Steam. */
@@ -469,6 +471,7 @@ static void *app_watch_thread(void *arg) {
                 fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n");
             }
             seen = true;
+            tr_capture_set_steam_waiting(false);
             gone = 0;
         } else if (!seen && i >= 90) {
             /* Steam never started the game in 3 minutes: say so, don't leave the viewer guessing. */
@@ -483,6 +486,7 @@ static void *app_watch_thread(void *arg) {
             break;
         }
     }
+    tr_capture_set_steam_waiting(false);
     if (!seen && !atomic_load(&g_launch_cancel)) {
         /* The game never started: drop Steam's unanswered launch question (launch option, EULA),
          * or Steam ignores every later start of this game. */
@@ -500,7 +504,13 @@ static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
     int n = snprintf(m, sizeof(m), "{\"type\":\"deck-haptic\",\"data\":\"");
     for (int i = 0; i < TR_DECK_REPORT; i++) n += snprintf(m + n, sizeof(m) - (size_t)n, "%02x", report[i]);
     n += snprintf(m + n, sizeof(m) - (size_t)n, "\"}");
-    if (s->rtc && atomic_load(&s->connected)) tailrtc_send_datachannel(s->rtc, m, (size_t)n);
+    if (s->rtc && atomic_load(&s->connected)) {
+        tailrtc_send_datachannel(s->rtc, m, (size_t)n);
+        static atomic_uint sent;
+        unsigned k = atomic_fetch_add(&sent, 1) + 1;
+        if (k == 1 || k % 500 == 0)
+            fprintf(stderr, "[tailremote] controller: %u haptic report(s) sent to the viewer (last 0x%02x)\n", k, report[0]);
+    }
 }
 
 /* The one controller a game sees: a virtual Steam Deck (28DE:1205), made when the
@@ -639,9 +649,15 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             fprintf(stderr, "[tailremote] steam: viewer skipped shader processing for %s: %s\n", g_watch_app, ok ? "sent" : "failed");
         }
     } else if (strcmp(type, "steam-close-game") == 0) {
+        char joined[24] = "";
         if (atomic_load(&g_viewer_busy)) {
             fprintf(stderr, "[tailremote] steam: close ignored: the viewer never joined the host's game\n");
+        } else if (!tr_jv_bool(tr_jv_get(root, "force"), false) && !atomic_load(&g_viewer_started) &&
+                   tr_steam_running_appid(joined, sizeof(joined))) {
+            /* Remote Play parity: leaving a game that was only joined leaves it running. */
+            fprintf(stderr, "[tailremote] steam: viewer left the joined game %s; left running\n", joined);
         } else {
+            atomic_store(&g_close_forced, tr_jv_bool(tr_jv_get(root, "force"), false));
             tr_host_viewer_exit();
             if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
             int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
@@ -876,7 +892,9 @@ void tr_host_game_session_left(tr_host_t *host) {
     char running[24] = "";
     const bool started = atomic_exchange(&g_viewer_started, false);
     atomic_store(&g_exit_requested, false);
-    if (!exit_asked && !started && tr_steam_running_appid(running, sizeof(running))) {
+    const bool forced = atomic_exchange(&g_close_forced, false);
+    (void)exit_asked;
+    if (!forced && !started && tr_steam_running_appid(running, sizeof(running))) {
         fprintf(stderr, "[tailremote] steam: viewer left without starting a game; the host's game %s left running\n", running);
         if (wake) tr_host_wake_reaper(host);
         return;

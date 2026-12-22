@@ -9,10 +9,13 @@
 #include <string.h>
 
 static atomic_bool g_on;
+static atomic_bool g_waiting;
 static atomic_ullong g_big_picture; /* Big Picture's window, once seen */
 
 void tr_capture_set_game_window(bool on) { atomic_store(&g_on, on); }
 bool tr_capture_game_window(void) { return atomic_load(&g_on); }
+void tr_capture_set_steam_waiting(bool on) { atomic_store(&g_waiting, on); }
+bool tr_capture_steam_waiting(void) { return atomic_load(&g_waiting); }
 
 static bool run(const char *cmd, char *out, size_t cap) {
     FILE *p = popen(cmd, "r");
@@ -71,6 +74,43 @@ static int ignore_x_error(void *display, void *error) {
     (void)display;
     (void)error;
     return 0;
+}
+
+static bool is_steam_window(uint64_t id) {
+    char out[512], cmd[128];
+    snprintf(cmd, sizeof(cmd), "xprop -id 0x%llx WM_CLASS _NET_WM_STATE 2>/dev/null", (unsigned long long)id);
+    return run(cmd, out, sizeof(out)) && strstr(out, "\"steam\"") && !strstr(out, "_NET_WM_STATE_HIDDEN");
+}
+
+uint64_t tr_game_window_steam(void) {
+    char list[4096];
+    if (run("xprop -root _NET_ACTIVE_WINDOW 2>/dev/null", list, sizeof(list))) {
+        const char *h = strstr(list, "0x");
+        uint64_t id = h ? strtoull(h, NULL, 16) : 0;
+        if (id && is_steam_window(id)) return id;
+    }
+    if (!run("xprop -root _NET_CLIENT_LIST 2>/dev/null", list, sizeof(list))) return 0;
+    uint64_t found = 0;
+    for (const char *h = strstr(list, "0x"); h; h = strstr(h + 2, "0x")) {
+        uint64_t id = strtoull(h, NULL, 16);
+        if (is_steam_window(id)) found = id;
+    }
+    return found;
+}
+
+bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h) {
+    char out[1024], cmd[128];
+    if (window <= 1) return false;
+    snprintf(cmd, sizeof(cmd), "xwininfo -id 0x%llx 2>/dev/null", (unsigned long long)window);
+    if (!run(cmd, out, sizeof(out))) return false;
+    const char *px = strstr(out, "Absolute upper-left X:"), *py = strstr(out, "Absolute upper-left Y:");
+    const char *pw = strstr(out, "Width:"), *ph = strstr(out, "Height:");
+    if (!px || !py || !pw || !ph) return false;
+    *x = atoi(px + 22);
+    *y = atoi(py + 22);
+    *w = atoi(pw + 6) & ~1;
+    *h = atoi(ph + 7) & ~1;
+    return *w >= 64 && *h >= 64;
 }
 
 /* XSetInputFocus, through libX11 loaded at run time. Mutter ignores _NET_ACTIVE_WINDOW from the host. */

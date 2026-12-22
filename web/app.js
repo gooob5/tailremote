@@ -682,7 +682,7 @@ function startViewer() {
         return next;
       },
     send: (d) => current?.sendInput(d) ?? false,
-    exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
+    exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: (force) => current?.sendInput({ type: 'steam-close-game', force: force === true }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
   let launchedApp = ''; let gameRunning = false; let gameState = null;
   window.addEventListener('tailremote-game-state', (e) => { gameState = e.detail; });
   // Remote Play's shader screen can be skipped.
@@ -690,6 +690,8 @@ function startViewer() {
   skip.textContent = 'Skip';
   skip.style.cssText = 'position:fixed;left:50%;bottom:12%;transform:translateX(-50%);z-index:2147483647;min-width:200px;padding:14px 40px;border:0;border-radius:2px;background:#3d4450;color:#fff;font:600 18px "Motiva Sans",sans-serif';
   skip.hidden = true;
+  // The Deck plugin's launch cover is drawn at the same depth: stay the last child, on top.
+  setInterval(() => { if (!skip.hidden && document.body.lastElementChild !== skip) document.body.append(skip); }, 500);
   skip.onclick = () => { current?.sendInput({ type: 'steam-skip-shaders' }); skip.hidden = true; };
   document.body.append(skip);
   window.addEventListener('tailremote-game-state', ({ detail }) => {

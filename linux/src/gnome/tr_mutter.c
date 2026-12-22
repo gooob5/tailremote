@@ -35,7 +35,7 @@ bool tr_mutter_available(void) { return false; }
 int tr_mutter_list_displays(tr_display_t *o, int m) { (void)o; (void)m; return -1; }
 tr_mutter_session_t *tr_mutter_session_open(const char *c, int m) { (void)c; (void)m; return NULL; }
 tr_mutter_session_t *tr_mutter_session_open_input_only(void) { return NULL; }
-tr_mutter_session_t *tr_mutter_session_open_window(int m) { (void)m; return NULL; }
+tr_mutter_session_t *tr_mutter_session_open_area(int x, int y, int w, int h, int m) { (void)x; (void)y; (void)w; (void)h; (void)m; return NULL; }
 void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h) { (void)s; (void)w; (void)h; }
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { (void)s; return 0; }
 bool tr_mutter_session_closed(tr_mutter_session_t *s) { (void)s; return true; }
@@ -463,9 +463,10 @@ static tr_mutter_session_t *session_open_impl(const char *connector, int cursor_
         snprintf(s->sc_path, sizeof(s->sc_path), "%s", path);
         reply = sd_bus_message_unref(reply);
 
-        if (connector && strcmp(connector, "@window") == 0) {
-            /* No window-id: Mutter records the focused window. */
-            r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordWindow");
+        int ax = 0, ay = 0, aw = 0, ah = 0;
+        if (connector && sscanf(connector, "@area:%d,%d,%d,%d", &ax, &ay, &aw, &ah) == 4) {
+            r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordArea");
+            if (r >= 0) r = sd_bus_message_append(msg, "iiii", ax, ay, aw, ah);
         } else if (connector && connector[0]) {
             r = sd_bus_message_new_method_call(s->bus, &msg, SC_BUS, s->sc_path, SCS_IFACE, "RecordMonitor");
             if (r >= 0) r = sd_bus_message_append(msg, "s", connector);
@@ -540,8 +541,10 @@ tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mo
     return session_open_impl(connector, cursor_mode, true);
 }
 
-tr_mutter_session_t *tr_mutter_session_open_window(int cursor_mode) {
-    return session_open_impl("@window", cursor_mode, true);
+tr_mutter_session_t *tr_mutter_session_open_area(int x, int y, int w, int h, int cursor_mode) {
+    char area[64];
+    snprintf(area, sizeof(area), "@area:%d,%d,%d,%d", x, y, w, h);
+    return session_open_impl(area, cursor_mode, true);
 }
 
 tr_mutter_session_t *tr_mutter_session_open_input_only(void) {
