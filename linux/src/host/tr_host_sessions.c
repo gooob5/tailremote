@@ -121,6 +121,8 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         /* ?exit=1: the user pressed Exit (a reconnect or reload deletes without it). */
         char ex[4] = "";
         if (tailhttp_query_param(req, "exit", ex, sizeof(ex)) && ex[0] == '1') tr_host_viewer_exit();
+        /* ?keep=1: Disconnect. The game and Big Picture stay for a later Connect. */
+        if (tailhttp_query_param(req, "keep", ex, sizeof(ex)) && ex[0] == '1') tr_host_viewer_keep();
         tr_host_teardown_session_resources(s);
         if (need_wake) tr_host_wake_reaper(host);
         tailhttp_send_json(conn, 200, "{}", 2, NULL);

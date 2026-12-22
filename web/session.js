@@ -292,7 +292,7 @@ export function initSession({
     }
     session.pc.close();
     if (session.id) {
-      const path = '/api/sessions/' + encodeURIComponent(session.id) + (userExit ? '?exit=1' : '');
+      const path = '/api/sessions/' + encodeURIComponent(session.id) + (userExit ? (window.__trKeep ? '?keep=1' : '?exit=1') : '');
       fetch(path, { method: 'DELETE', keepalive: pageExit }).catch(() => {});
     }
   }

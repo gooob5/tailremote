@@ -309,13 +309,17 @@ static atomic_bool g_launch_after_quit;
 static atomic_bool g_viewer_started; /* a viewer started the game the host runs */
 static atomic_bool g_exit_requested; /* the viewer chose Exit: close the game and Big Picture */
 static atomic_bool g_viewer_busy;    /* the viewer was only told the host is busy: its Exit is a cancel */
+static atomic_bool g_keep_game;      /* Disconnect: leave what is running */
 static atomic_bool g_close_forced;   /* "close the host's game" pressed on purpose, even one only joined */
+
+void tr_host_viewer_keep(void) { atomic_store(&g_keep_game, true); }
 
 void tr_host_viewer_exit(void) {
     if (!atomic_load(&g_viewer_busy)) atomic_store(&g_exit_requested, true);
 }
 
 void tr_host_viewer_new(void) {
+    atomic_store(&g_keep_game, false);
     atomic_store(&g_exit_requested, false);
     atomic_store(&g_viewer_busy, false);
 }
@@ -860,6 +864,10 @@ void tr_host_teardown_session_lost(tr_session_t *s) {
 void tr_host_game_session_left(tr_host_t *host) {
     if (!host) return;
     const bool exit_asked = atomic_load(&g_exit_requested);
+    if (atomic_exchange(&g_keep_game, false)) {
+        fprintf(stderr, "[tailremote] steam: viewer disconnected; game and Big Picture left running\n");
+        return;
+    }
     if (t_viewer_lost && !exit_asked) {
         /* Remote Play parity: a viewer that vanished (Deck asleep, network drop) leaves its
          * game running; it picks the game back up when it reconnects. */
