@@ -1,6 +1,7 @@
 #include "tr_steam.h"
 
 #include "capture/tr_game_window.h"
+#include "tr_proc.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -147,8 +148,32 @@ bool tr_steam_launch_bigpicture(void) {
     return spawn_detached(argv);
 }
 
+/* Stopping a systemd service ends everything in its control group, forked away or not. */
+static bool in_a_service(void) {
+    char line[512] = {0};
+    FILE *f = fopen("/proc/self/cgroup", "r");
+    if (!f) return false;
+    bool yes = fgets(line, sizeof(line), f) != NULL;
+    fclose(f);
+    line[strcspn(line, "\n")] = 0;
+    size_t n = strlen(line);
+    return yes && n > 8 && strcmp(line + n - 8, ".service") == 0;
+}
+
 static bool spawn_detached_env(const char *const *argv, const char *ename, const char *eval) {
-    /* Double fork: the host never has to reap Steam, and Steam outlives it. */
+    /* A scope of its own, so that Steam and the game outlive a restart of the host's service. */
+    static const char *const scope[] = {"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect",
+                                        "--slice=app.slice", "--"};
+    enum { SCOPE_N = sizeof(scope) / sizeof(scope[0]) };
+    const char *scoped[SCOPE_N + 17] = {0};
+    size_t argc = 0;
+    while (argv[argc]) argc++;
+    bool use_scope = argc <= 16 && is_exec_file(scope[0]) && in_a_service();
+    if (use_scope) {
+        memcpy(scoped, scope, sizeof(scope));
+        memcpy(scoped + SCOPE_N, argv, argc * sizeof(argv[0]));
+    }
+    /* Double fork: the host never has to reap Steam. */
     pid_t pid = fork();
     if (pid < 0) return false;
     if (pid == 0) {
@@ -162,8 +187,11 @@ static bool spawn_detached_env(const char *const *argv, const char *ename, const
             dup2(nul, 2);
             if (nul > 2) close(nul);
         }
+        /* The host's listening socket among them: Steam would keep the port after the host ended. */
+        tr_proc_close_fds_from(3);
         signal(SIGPIPE, SIG_DFL);
         if (ename) setenv(ename, eval, 1);
+        if (use_scope) execv(scoped[0], (char *const *)scoped);
         execv(argv[0], (char *const *)argv);
         _exit(127);
     }

@@ -14,6 +14,7 @@
 #include "capture/tr_game_window.h"
 #include "capture/tr_capture_alt.h"
 #include "tr_desktop.h"
+#include "tr_proc.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -38,7 +39,7 @@ static void tr_run_hook(const char *name) {
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
-        if (fork() == 0) { execl(p, p, (char *)NULL); _exit(127); }
+        if (fork() == 0) { tr_proc_close_fds_from(3); execl(p, p, (char *)NULL); _exit(127); }
         _exit(0);
     }
     if (pid > 0) waitpid(pid, NULL, 0);

@@ -432,6 +432,7 @@ if(BUILD_TESTING)
     src/input/tr_gamepad.c
     src/input/tr_steamdeck.c
     src/host/tr_steam.c
+    src/tr_proc.c
   src/capture/tr_game_window.c
   src/host/tr_mic.c
     src/tr_user_dirs.c

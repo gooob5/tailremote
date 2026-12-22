@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_proc.h"
 #include "tr_steam.h"
 #include "host/tr_mic.h"
 #include "capture/tr_game_window.h"
@@ -671,6 +672,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             pid_t pid = fork();
             if (pid == 0) {
                 if (fork() == 0) {
+                    tr_proc_close_fds_from(3);
                     execlp("timeout", "timeout", "15", "python3", helper, "answer", appid, action[0] ? action : "0", kind,
                            value[0] ? value : "-", (char *)NULL);
                     _exit(127);
