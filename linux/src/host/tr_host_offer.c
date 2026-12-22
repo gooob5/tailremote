@@ -356,6 +356,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->host = host;
     s->created_ms = tr_host_now_ms();
     pthread_mutex_init(&s->media_mu, NULL);
+    pthread_mutex_init(&s->pad_mu, NULL);
     atomic_init(&s->force_idr, true);
     atomic_init(&s->connected, false);
     atomic_init(&s->pacer_active, false);

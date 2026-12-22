@@ -203,6 +203,8 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
 
   win.addEventListener('gamepadconnected', ensurePolling);
   win.addEventListener('gamepaddisconnected', (event) => {
+    // Let go of the keys and mouse buttons it held.
+    desktopPad?.({ index: event.gamepad.index, connected: false, buttons: [], axes: [] }, performance.now());
     const slot = slots.get(event.gamepad.index);
     if (slot !== undefined) {
       slots.delete(event.gamepad.index);
@@ -210,6 +212,21 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
       send({ type: 'gamepad-off', index: slot });
     }
     ensurePolling();
+  });
+
+  // A game's rumble, for the controller in that slot.
+  win.addEventListener('tailremote-pad-rumble', ({ detail }) => {
+    for (const pad of win.navigator.getGamepads?.() || []) {
+      if (!pad?.connected || slots.get(pad.index) !== detail?.index) continue;
+      const motor = pad.vibrationActuator;
+      const level = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+      const strongMagnitude = level(detail.strong);
+      const weakMagnitude = level(detail.weak);
+      const done = strongMagnitude || weakMagnitude
+        ? motor?.playEffect?.('dual-rumble', { startDelay: 0, duration: Math.max(1, Math.min(5000, Number(detail.ms) || 0)), strongMagnitude, weakMagnitude })
+        : motor?.reset?.();
+      done?.catch?.(() => {}); // not every controller has motors
+    }
   });
 
   return {

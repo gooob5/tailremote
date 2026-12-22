@@ -178,6 +178,7 @@ set(TR_LINUX_SOURCES
   src/gnome/tr_clipboard_gnome.c
   src/input/tr_input_gnome.c
   src/input/tr_gamepad.c
+  src/input/tr_padmix.c
   src/input/tr_steamdeck.c
   src/host/tr_steam.c
   src/host/tr_rec.c
@@ -431,6 +432,7 @@ if(BUILD_TESTING)
     tests/test_ubuntu_units.c
     src/gnome/tr_mutter_layout.c
     src/input/tr_gamepad.c
+    src/input/tr_padmix.c
     src/input/tr_steamdeck.c
     src/host/tr_steam.c
   src/host/tr_rec.c

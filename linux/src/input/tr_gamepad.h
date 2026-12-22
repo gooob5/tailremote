@@ -11,7 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TR_GAMEPAD_MAX 4
+#define TR_GAMEPAD_MAX 4     /* a viewer's controllers */
+#define TR_GAMEPAD_EXTRA 4   /* one more here: the second person of tr_padmix */
+#define TR_GAMEPAD_PADS 5
 
 /* W3C "standard" gamepad layout, as the browser reports it. */
 enum {
@@ -42,8 +44,27 @@ bool tr_gamepad_parse_frame(const uint8_t *data, size_t len, unsigned *index, tr
 bool tr_gamepad_available(void);
 
 typedef struct tr_gamepads tr_gamepads_t;
-tr_gamepads_t *tr_gamepads_create(void);
+/* A game's rumble for a pad: motor strengths 0..65535 for ms (both 0 = stop). Sent again
+ * about once a second while it lasts, so a lost message can't leave a controller rumbling.
+ * Runs on the pads' own thread. */
+typedef void (*tr_gamepad_rumble_fn)(void *ctx, unsigned index, uint16_t strong, uint16_t weak, unsigned ms);
+tr_gamepads_t *tr_gamepads_create(tr_gamepad_rumble_fn fn, void *ctx);
 /* Creates the virtual pad on first use. Returns false if uinput failed. */
 bool tr_gamepads_update(tr_gamepads_t *g, unsigned index, const tr_gamepad_state_t *st);
 void tr_gamepads_remove(tr_gamepads_t *g, unsigned index);
+/* No more calls of the rumble function; returns after a running one. */
+void tr_gamepads_quiet(tr_gamepads_t *g);
 void tr_gamepads_destroy(tr_gamepads_t *g);
+
+/* Rumble effects of one pad, as the game uploads and plays them. */
+#define TR_GAMEPAD_EFFECTS 16
+typedef struct {
+    struct { uint16_t strong, weak, length, delay; bool playing; uint64_t start, end; } fx[TR_GAMEPAD_EFFECTS];
+    uint16_t gain; /* 0..65535 */
+    uint16_t strong, weak;
+    uint64_t sent;
+} tr_rumble_t;
+void tr_rumble_init(tr_rumble_t *r);
+void tr_rumble_play(tr_rumble_t *r, unsigned id, int times, uint64_t now_ms);
+/* Pure: true when the viewer has to be told (a change, or the reminder); ms = how long to rumble. */
+bool tr_rumble_step(tr_rumble_t *r, uint64_t now_ms, uint16_t *strong, uint16_t *weak, unsigned *ms);

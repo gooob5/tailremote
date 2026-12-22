@@ -31,6 +31,7 @@
 #include "host/tr_clipwatch.h"
 #include "gnome/tr_mutter_layout.h"
 #include "input/tr_gamepad.h"
+#include "input/tr_padmix.h"
 #include "input/tr_steamdeck.h"
 #include "host/tr_steam.h"
 #include <linux/input.h>
@@ -535,6 +536,127 @@ static void test_gamepad(void) {
     CHECK(tr_gamepad_diff(&a, &b, ev, 2) == 2);
 }
 
+static uint64_t mix_t;
+/* Both send for ms, as they do for real (the Deck every 4 ms, the other every 100). */
+static void mix_run(tr_padmix_t *m, int deck, int ext, int ms, tr_pad_route_t *rd, tr_pad_route_t *re) {
+    bool ch;
+    for (int i = 0; i < ms; i += 4, mix_t += 4) {
+        if (deck >= 0) *rd = tr_padmix_input(m, TR_PAD_DECK, deck, mix_t, &ch);
+        if (ext >= 0 && i % 100 == 0) *re = tr_padmix_input(m, TR_PAD_EXT, ext, mix_t, &ch);
+    }
+}
+
+static void test_padmix(void) {
+    tr_padmix_t m;
+    tr_pad_route_t d = TR_PAD_DROP, e = TR_PAD_DROP;
+    mix_t = 5000;
+    /* Only another controller (a browser on a PC): it is the first one. */
+    memset(&m, 0, sizeof(m));
+    mix_run(&m, -1, 0, 200, &d, &e);
+    CHECK(e == TR_PAD_FIRST);
+    /* One person: whichever is in use drives it, back and forth. */
+    memset(&m, 0, sizeof(m));
+    mix_run(&m, 1, -1, 1000, &d, &e);
+    CHECK(d == TR_PAD_FIRST);
+    mix_run(&m, 0, 0, 1000, &d, &e);
+    CHECK(d == TR_PAD_FIRST && e == TR_PAD_DROP);
+    mix_run(&m, 0, 1, 1000, &d, &e);
+    CHECK(d == TR_PAD_DROP && e == TR_PAD_FIRST);
+    mix_run(&m, 0, 0, 30000, &d, &e);
+    CHECK(d == TR_PAD_DROP && e == TR_PAD_FIRST);
+    mix_run(&m, 1, 0, 200, &d, &e);
+    CHECK(d == TR_PAD_FIRST && e == TR_PAD_DROP && !m.two);
+    /* A knock on the other one while playing isn't a second person. */
+    mix_run(&m, 1, 1, 120, &d, &e);
+    mix_run(&m, 1, 0, 300, &d, &e);
+    CHECK(!m.two && m.holder == TR_PAD_DECK);
+    /* Two people: the one who joins gets their own, and it stays that way. */
+    mix_run(&m, 1, 0, 11000, &d, &e);
+    mix_run(&m, 1, 1, 600, &d, &e);
+    CHECK(m.two && d == TR_PAD_FIRST && e == TR_PAD_OWN);
+    mix_run(&m, 0, 1, 60000, &d, &e);
+    CHECK(d == TR_PAD_FIRST && e == TR_PAD_OWN);
+    /* It is switched off: the Deck alone, then one person again. */
+    CHECK(tr_padmix_gone(&m, TR_PAD_EXT) && !m.two);
+    CHECK(!tr_padmix_gone(&m, TR_PAD_EXT));
+    mix_run(&m, 1, -1, 100, &d, &e);
+    CHECK(d == TR_PAD_FIRST);
+    mix_run(&m, 0, 1, 1000, &d, &e);
+    CHECK(e == TR_PAD_FIRST && d == TR_PAD_DROP);
+    /* The holder goes away. */
+    CHECK(tr_padmix_gone(&m, TR_PAD_EXT) && m.holder == TR_PAD_DECK);
+    /* The Deck joins someone on the other controller. */
+    memset(&m, 0, sizeof(m));
+    mix_run(&m, 0, 1, 1000, &d, &e);
+    mix_run(&m, 1, 1, 600, &d, &e);
+    CHECK(m.two && e == TR_PAD_FIRST && d == TR_PAD_OWN);
+    /* The same when they joined between two presses: who was there first stays player 1. */
+    memset(&m, 0, sizeof(m));
+    mix_run(&m, 0, 1, 1000, &d, &e);
+    mix_run(&m, 0, 0, 400, &d, &e);
+    mix_run(&m, 1, 0, 200, &d, &e);
+    CHECK(m.holder == TR_PAD_DECK);
+    mix_run(&m, 1, 1, 600, &d, &e);
+    CHECK(m.two && e == TR_PAD_FIRST && d == TR_PAD_OWN);
+    /* The Deck's link stops while a button is held: the other one can take over. */
+    memset(&m, 0, sizeof(m));
+    mix_run(&m, 1, 0, 1000, &d, &e);
+    mix_run(&m, -1, 1, 1500, &d, &e);
+    CHECK(e == TR_PAD_FIRST && !m.two);
+    /* The viewer's own choice. */
+    memset(&m, 0, sizeof(m));
+    m.mode = TR_PADS_ONE;
+    mix_run(&m, 1, 1, 3000, &d, &e);
+    CHECK(!m.two && d == TR_PAD_FIRST && e == TR_PAD_DROP);
+    m.mode = TR_PADS_TWO;
+    mix_run(&m, 0, 0, 200, &d, &e);
+    CHECK(m.two && d == TR_PAD_FIRST && e == TR_PAD_OWN);
+
+    /* In use: not a drifting stick, not a thumb resting on one. */
+    tr_gamepad_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.axes[0] = 9000;
+    CHECK(!tr_padmix_gamepad_active(&st));
+    st.axes[3] = -20000;
+    CHECK(tr_padmix_gamepad_active(&st));
+    uint8_t r[64] = {1, 0, 9, 0x40};
+    r[13] = 0xc0;
+    CHECK(!tr_padmix_deck_active(r));
+    r[10] = 0x10;
+    CHECK(tr_padmix_deck_active(r));
+}
+
+static void test_rumble(void) {
+    tr_rumble_t r;
+    uint16_t st = 1, wk = 1;
+    unsigned ms = 1;
+    tr_rumble_init(&r);
+    CHECK(!tr_rumble_step(&r, 1000, &st, &wk, &ms));
+    r.fx[2].strong = 0x8000;
+    r.fx[2].weak = 0x100;
+    r.fx[2].length = 300;
+    tr_rumble_play(&r, 2, 1, 1000);
+    CHECK(tr_rumble_step(&r, 1000, &st, &wk, &ms) && st == 0x8000 && wk == 0x100 && ms == 300);
+    CHECK(!tr_rumble_step(&r, 1200, &st, &wk, &ms));
+    CHECK(tr_rumble_step(&r, 1300, &st, &wk, &ms) && st == 0 && wk == 0 && ms == 0);
+    CHECK(!tr_rumble_step(&r, 9000, &st, &wk, &ms));
+    /* No length: until stopped, said again every second. */
+    r.fx[2].length = 0;
+    tr_rumble_play(&r, 2, 1, 10000);
+    CHECK(tr_rumble_step(&r, 10000, &st, &wk, &ms) && ms == 2000);
+    CHECK(!tr_rumble_step(&r, 10900, &st, &wk, &ms));
+    CHECK(tr_rumble_step(&r, 11000, &st, &wk, &ms) && st == 0x8000 && ms == 2000);
+    tr_rumble_play(&r, 2, 0, 11500);
+    CHECK(tr_rumble_step(&r, 11500, &st, &wk, &ms) && st == 0);
+    tr_rumble_play(&r, 99, 1, 11500);
+    /* The Deck's own command, there and back. */
+    uint8_t d[64];
+    tr_steamdeck_make_rumble(0x1234, 0xfedc, d);
+    CHECK(tr_steamdeck_rumble(d, &st, &wk) && st == 0x1234 && wk == 0xfedc);
+    d[0] = 0x8f;
+    CHECK(!tr_steamdeck_rumble(d, &st, &wk));
+}
+
 static void touch_exec(const char *path) {
     FILE *f = fopen(path, "w");
     if (f) { fputs("#!/bin/sh\nexit 0\n", f); fclose(f); }
@@ -947,6 +1069,8 @@ int main(void) {
     test_wayland_game();
     test_monitor_layout();
     test_gamepad();
+    test_padmix();
+    test_rumble();
     test_steamdeck();
     test_steam();
     test_x11_helpers();

@@ -585,6 +585,14 @@ def report(R, T, S, P, video):
         r = T[i:i + step]
         o.append("%s %s | %s (%s) | %s | %s | %s (%s) | %s | %s | %s | %s | %s | %s" % (ms(i).split(".")[0], r[0]["phase"], A(r, "game_fps", min), A(r, "game_max_ms", max), A(r, "new", min), A(r, "sent", min), A(r, "shown", min), A(r, "show_gap", max),
                  A(r, "rtt", max), A(r, "lost", sum), A(r, "gpu", max), A(r, "vram", max), A(r, "core_max", max), "yes" if A(r, "active", max) else ""))
+    pads = [m for _, m in pad_events(R)]
+    if pads:
+        c = {}
+        for m in pads:
+            if m.startswith("pad") and m.split(" ", 1)[1][0] == "+":
+                c[m.split()[0]] = c.get(m.split()[0], 0) + 1
+        o.append("- Connected controllers: " + (", ".join("%s %d presses" % x for x in sorted(c.items())) or "no presses")
+                 + "; player 1 changed hands %d times%s" % (sum(m.startswith("player 1") for m in pads), ", two players" if any("second player" in m for m in pads) else ""))
     o += ["", "Video: " + video, "Read more: trrec.py rows|inputs|log|game|frames %s T0 T1" % os.path.basename(R.d), ""]
     open(R.d + "/report.md", "w").write("\n".join(o))
     json.dump({"summary": S, "problems": P}, open(R.d + "/report.json", "w"), indent=1)
@@ -796,8 +804,41 @@ def pick(a):
     return m[-1] if m else sys.exit("no recording " + a)
 
 
+PADB = "A B X Y LB RB LT RT Back Start LS-click RS-click Up Down Left Right Guide".split()
+
+
+def pad_events(R):
+    """The controllers connected to the viewer: (s, what) of every press and of who plays as player 1."""
+    out, last, sticks = [], {}, {}
+    for e in R.events:
+        ty, n = e.get("type"), "pad%s " % e.get("pad", "")
+        if e["src"] == "pads":
+            for i, name in enumerate(PADB):
+                if (e["b"] ^ last.get(n, 0)) >> i & 1:
+                    out.append((e["s"], n + ("+" if e["b"] >> i & 1 else "-") + name))
+            last[n] = e["b"]
+            for k, name in ((0, "LS"), (2, "RS")):
+                q, p = [round(v / 32767, 1) for v in e["a"][k:k + 2]], sticks.get(n + name, [0, 0])
+                if max(abs(p[0] - q[0]), abs(p[1] - q[1])) >= 0.4 or (max(map(abs, q)) < 0.15) != (p == [0, 0]):
+                    q = q if max(map(abs, q)) >= 0.15 else [0, 0]
+                    out.append((e["s"], n + name + (" %+.1f,%+.1f" % tuple(q) if any(q) else " centre")))
+                    sticks[n + name] = q
+        elif e["src"] != "input":
+            continue
+        elif ty == "pad-here":
+            out.append((e["s"], n + "in use"))
+        elif ty == "pad-gone":
+            out.append((e["s"], n + "gone"))
+            last.pop(n, None)
+        elif ty == "rumble":
+            out.append((e["s"], n + "rumble %.2f/%.2f" % (e["strong"], e["weak"])))
+        elif ty == "player1":
+            out.append((e["s"], "player 1 is the %s%s" % (e["who"], ", the other one is a second player" if e["two"] else "")))
+    return out
+
+
 def show_inputs(R, a, b):
-    out, prev, pax = [], None, {}
+    out, prev, pax = [x for x in pad_events(R) if a <= x[0] <= b], None, {}
     np = R.np
     for i in np.flatnonzero((R.pad_t >= a) & (R.pad_t <= b)):
         bt, ax = pad_state(R.pad[i])

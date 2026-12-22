@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender } from '../web/input-sender.js';
-import { padState } from '../web/game-input.js';
+import { padState, installGameInput } from '../web/game-input.js';
+import { createDeskPad } from '../web/deck-pad.js';
 
 function channels() {
   const rel = [];
@@ -183,4 +184,46 @@ test('Steam Deck helpers', () => {
   withId[1] = 0x83;
   assert.equal(featureBytes(new DataView(withId.buffer))[0], 0x83);
   assert.equal(featureBytes(new DataView(withId.buffer)).length, 64);
+});
+
+test('pads: slots, rumble to the right one, and freed when a pad goes', () => {
+  const win = new EventTarget();
+  const pad = (index) => ({
+    index, connected: true, mapping: 'standard', id: `pad ${index}`, axes: [0, 0, 0, 0], buttons: [], played: [],
+    vibrationActuator: null,
+  });
+  const pads = [pad(100), pad(103)];
+  for (const p of pads) {
+    p.vibrationActuator = {
+      playEffect: (type, o) => { p.played.push([type, o.strongMagnitude, o.weakMagnitude, o.duration]); return Promise.reject(new Error('no motors')); },
+      reset: () => { p.played.push('stop'); return Promise.resolve(); },
+    };
+  }
+  let tick;
+  Object.assign(win, { navigator: { getGamepads: () => [null, ...pads] }, setInterval: (f) => { tick = f; return 1; }, clearInterval: () => { tick = null; } });
+  const doc = new EventTarget();
+  const sent = [];
+  const game = installGameInput({ stage: {}, send: (e) => { sent.push(e); }, getHost: () => ({ gamepads: true }), win, doc });
+  game.refresh();
+  tick();
+  assert.deepEqual(sent.map((e) => [e.type, e.index]), [['gamepad', 0], ['gamepad', 1]]);
+  const rumble = (detail) => win.dispatchEvent(Object.assign(new Event('tailremote-pad-rumble'), { detail }));
+  rumble({ index: 1, strong: 0.5, weak: 2, ms: 300 });
+  rumble({ index: 1, strong: 0, weak: 0, ms: 0 });
+  rumble({ index: 3, strong: 1, weak: 1, ms: 300 });
+  assert.deepEqual(pads[1].played, [['dual-rumble', 0.5, 1, 300], 'stop']);
+  assert.deepEqual(pads[0].played, []);
+  const gone = pads.shift();
+  win.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: gone }));
+  assert.deepEqual(sent.at(-1), { type: 'gamepad-off', index: 0 });
+});
+
+test('desktop pad: two controllers do not disturb each other, an unplugged one lets go', () => {
+  const sent = [];
+  const desk = createDeskPad((e) => sent.push([e.code, e.action]));
+  const pad = (index, on) => ({ index, connected: true, axes: [0, 0, 0, 0], buttons: [{ pressed: on, value: on ? 1 : 0 }] });
+  for (let t = 1; t < 5; t++) { desk(pad(0, true), t); desk(pad(1, false), t); }
+  assert.deepEqual(sent, [['Enter', 'down']]);
+  desk({ index: 0, connected: false, buttons: [], axes: [] }, 6);
+  assert.deepEqual(sent, [['Enter', 'down'], ['Enter', 'up']]);
 });

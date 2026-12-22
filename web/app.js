@@ -740,7 +740,7 @@ function startViewer() {
   game = installGameInput({
     stage,
     skipPad: (pad) => deck?.isActive() && isDeckPad(pad),
-    desktopPad: deckViewer && !launch.steam ? createDeskPad((d) => current?.sendInput(d) ?? false) : null, onPadButtons: padButtons,
+    desktopPad: deckViewer && !launch.steam && !launch.game ? createDeskPad((d) => current?.sendInput(d) ?? false) : null, onPadButtons: padButtons,
     button: $('gameButton'),
     send: (data) => current?.sendInput(data) ?? false,
     getHost,

@@ -2,7 +2,19 @@ const KEYS = { 0: 'Enter', 1: 'Escape', 2: 'Backspace', 3: 'Space', 4: 'PageUp',
 const MOUSE = { 7: 0, 6: 2, 11: 0 };
 const curve = (v) => (Math.abs(v) < 0.12 ? 0 : Math.sign(v) * ((Math.abs(v) - 0.12) / 0.88) ** 2);
 
+// A controller as mouse and keyboard, for desktop streams (never while a game is streamed:
+// games get the controller itself). Every controller has its own state.
 export function createDeskPad(send) {
+  const pads = new Map();
+  return (pad, now) => {
+    let one = pads.get(pad.index);
+    if (!one) pads.set(pad.index, (one = createOne(send)));
+    one(pad, now);
+    if (!pad.connected) pads.delete(pad.index);
+  };
+}
+
+function createOne(send) {
 let prev = 0;
 let t = 0;
 let ax = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "input/tr_padmix.h"
 #include "tr_host.h"
 #include "tr_capture_fit.h"
 #include "tr_update.h"
@@ -85,6 +86,12 @@ typedef struct tr_session {
     bool pad_down;                  /* Xbox fallback: right trackpad to mouse */
     int pad_x, pad_y;
     double pad_rx, pad_ry;
+    tr_padmix_t padmix;             /* the viewer's own controls and its first other controller (pad_mu) */
+    pthread_mutex_t pad_mu;
+    uint16_t rumble_strong, rumble_weak; /* on the connected controller now, from the virtual Deck (pad_mu) */
+    uint64_t rumble_ms;             /* last told to the viewer */
+    uint32_t pads_seen;             /* controllers told to the recorder, bit per index */
+    tr_gamepad_state_t pad_last[TR_GAMEPAD_MAX];
 } tr_session_t;
 
 struct tr_host {

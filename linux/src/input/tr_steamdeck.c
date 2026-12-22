@@ -79,6 +79,25 @@ bool tr_steamdeck_haptic(const uint8_t *d, size_t len, uint8_t out[TR_DECK_REPOR
     return true;
 }
 
+bool tr_steamdeck_rumble(const uint8_t r[TR_DECK_REPORT], uint16_t *strong, uint16_t *weak) {
+    /* [2]=type [3..4]=intensity [5..6]=left (strong) motor [7..8]=right motor [9..10]=gains */
+    if (r[0] != 0xEB) return false;
+    *strong = (uint16_t)(r[5] | r[6] << 8);
+    *weak = (uint16_t)(r[7] | r[8] << 8);
+    return true;
+}
+
+void tr_steamdeck_make_rumble(uint16_t strong, uint16_t weak, uint8_t out[TR_DECK_REPORT]) {
+    memset(out, 0, TR_DECK_REPORT);
+    out[0] = 0xEB;
+    out[1] = 9;
+    out[5] = (uint8_t)strong;
+    out[6] = (uint8_t)(strong >> 8);
+    out[7] = (uint8_t)weak;
+    out[8] = (uint8_t)(weak >> 8);
+    out[9] = 2; /* SDL's left motor gain */
+}
+
 /* Skip a leading report-ID byte (0) that hidraw clients may include. */
 static const uint8_t *strip_id(const uint8_t *d, size_t *len) {
     if (d && *len == TR_DECK_REPORT + 1 && d[0] == 0) {
@@ -474,10 +493,9 @@ void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len) {
 void tr_steamdeck_gamepad(tr_steamdeck_t *d, const tr_gamepad_state_t *st) {
     if (!d || !st) return;
     pthread_mutex_lock(&d->mu);
-    if (!d->raw_ms || now_ms() - d->raw_ms > 1000) {
-        tr_steamdeck_from_gamepad(st, d->state);
-        send_report(d, d->state);
-    }
+    tr_steamdeck_from_gamepad(st, d->state);
+    send_report(d, d->state);
+    d->raw_ms = 0; /* the timer repeats it from here */
     pthread_mutex_unlock(&d->mu);
 }
 

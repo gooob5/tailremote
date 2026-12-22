@@ -564,6 +564,106 @@ static void *app_watch_thread(void *arg) {
     return NULL;
 }
 
+/* Rumble for one of the viewer's other controllers. */
+static void send_pad_rumble(tr_session_t *s, unsigned index, uint16_t strong, uint16_t weak, unsigned ms) {
+    char m[128];
+    const int n = snprintf(m, sizeof(m), "{\"type\":\"pad-rumble\",\"index\":%u,\"strong\":%.3f,\"weak\":%.3f,\"ms\":%u}", index,
+                           strong / 65535.0, weak / 65535.0, ms);
+    if (!s->rtc || !atomic_load(&s->connected)) return;
+    tailrtc_send_datachannel(s->rtc, m, (size_t)n);
+    tr_rec_event(s, "input", "\"type\":\"rumble\",\"pad\":%u,\"strong\":%.2f,\"weak\":%.2f", index + 1, strong / 65535.0, weak / 65535.0);
+}
+
+/* Who has the first controller, when there are both? */
+static bool pads_holder_is(tr_session_t *s, int who) {
+    pthread_mutex_lock(&s->pad_mu);
+    const bool r = s->padmix.holder == who && s->padmix.here[TR_PAD_EXT];
+    pthread_mutex_unlock(&s->pad_mu);
+    return r;
+}
+
+static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]);
+
+/* A game's rumble on one of the virtual Xbox pads (tr_gamepad's thread). */
+static void on_pad_rumble(void *ctx, unsigned index, uint16_t strong, uint16_t weak, unsigned ms) {
+    tr_session_t *s = (tr_session_t *)ctx;
+    /* The extra pad, and the first one where there is no virtual Deck, are whoever has them now. */
+    const bool ext_first = pads_holder_is(s, TR_PAD_EXT);
+    const bool deck = index == TR_GAMEPAD_EXTRA ? ext_first : index == 0 && !ext_first && s->padmix.here[TR_PAD_DECK];
+    if (deck) {
+        uint8_t r[TR_DECK_REPORT];
+        tr_steamdeck_make_rumble(strong, weak, r);
+        send_haptic(s, r);
+        return;
+    }
+    send_pad_rumble(s, index == TR_GAMEPAD_EXTRA ? 0 : index, strong, weak, ms);
+}
+
+static tr_gamepads_t *session_pads(tr_session_t *s) {
+    if (!s->gamepads && tr_gamepad_available()) s->gamepads = tr_gamepads_create(on_pad_rumble, s);
+    return s->gamepads;
+}
+
+/* The virtual Deck's haptics: rumble goes to the controller that is driving it. */
+static void on_deck_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
+    tr_session_t *s = (tr_session_t *)ctx;
+    uint16_t strong, weak;
+    if (tr_steamdeck_rumble(report, &strong, &weak) && pads_holder_is(s, TR_PAD_EXT)) {
+        pthread_mutex_lock(&s->pad_mu);
+        s->rumble_strong = strong;
+        s->rumble_weak = weak;
+        s->rumble_ms = tr_host_now_ms();
+        pthread_mutex_unlock(&s->pad_mu);
+        send_pad_rumble(s, 0, strong, weak, strong | weak ? 2000 : 0);
+        return;
+    }
+    send_haptic(ctx, report);
+}
+
+/* The first controller, whichever device that is here. */
+static void first_pad(tr_session_t *s, const tr_gamepad_state_t *st) {
+    if (s->steamdeck) tr_steamdeck_gamepad(s->steamdeck, st);
+    else tr_gamepads_update(session_pads(s), 0, st);
+}
+
+/* The holder changed: nothing the last one held may stay held, and nothing keeps rumbling. */
+static void pads_changed(tr_session_t *s, const tr_padmix_t *m) {
+    static const tr_gamepad_state_t none;
+    uint8_t stop[TR_DECK_REPORT];
+    first_pad(s, &none);
+    if (!m->two) tr_gamepads_remove(s->gamepads, TR_GAMEPAD_EXTRA);
+    if (m->holder == TR_PAD_EXT) {
+        tr_steamdeck_make_rumble(0, 0, stop);
+        send_haptic(s, stop);
+    } else {
+        send_pad_rumble(s, 0, 0, 0, 0);
+    }
+    const char *who = m->holder == TR_PAD_EXT ? "the connected controller" : "the viewer's own controls";
+    fprintf(stderr, "[tailremote] controller: %s: player 1%s\n", who, m->two ? "; the other one has its own (two people)" : "");
+    tr_rec_event(s, "input", "\"type\":\"player1\",\"who\":\"%s\",\"two\":%d", m->holder == TR_PAD_EXT ? "controller" : "deck", m->two);
+}
+
+static tr_pad_route_t pads_route(tr_session_t *s, int who, bool active) {
+    bool changed;
+    pthread_mutex_lock(&s->pad_mu);
+    const bool pair = s->padmix.here[!who];
+    const tr_pad_route_t r = tr_padmix_input(&s->padmix, who, active, tr_host_now_ms(), &changed);
+    const tr_padmix_t m = s->padmix;
+    /* Steam says start and stop once each; the viewer's effects end by themselves, so a rumble that
+     * lasts is told again, and one whose stop got lost ends anyway. */
+    const uint16_t strong = s->rumble_strong, weak = s->rumble_weak;
+    bool again = false;
+    if (changed || m.holder != TR_PAD_EXT) s->rumble_strong = s->rumble_weak = 0;
+    else if ((strong | weak) && tr_host_now_ms() - s->rumble_ms >= 1000) {
+        s->rumble_ms = tr_host_now_ms();
+        again = true;
+    }
+    pthread_mutex_unlock(&s->pad_mu);
+    if (again) send_pad_rumble(s, 0, strong, weak, 2000);
+    if (changed && pair) pads_changed(s, &m);
+    return r;
+}
+
 static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
     tr_session_t *s = (tr_session_t *)ctx;
     char m[64 + 2 * TR_DECK_REPORT];
@@ -586,7 +686,7 @@ void tr_host_controller_start(tr_session_t *s) {
     pthread_mutex_lock(&s->media_mu);
     if (!s->steamdeck && !s->controller_failed && !atomic_load(&s->tearing_down)) {
         if (tr_steamdeck_available()) s->steamdeck = tr_steamdeck_create(NULL, 0, NULL, 0);
-        tr_steamdeck_set_haptics(s->steamdeck, send_haptic, s);
+        tr_steamdeck_set_haptics(s->steamdeck, on_deck_haptic, s);
         if (s->steamdeck) fprintf(stderr, "[tailremote] controller: virtual Steam Deck 28DE:1205 created\n");
         else fprintf(stderr, "[tailremote] controller: no virtual USB for 28DE:1205 (vhci_hcd); FALLBACK to Xbox 360\n");
         s->controller_failed = !s->steamdeck;
@@ -753,7 +853,25 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
     } else if (strcmp(type, "gamepad-off") == 0) {
         int64_t idx = tr_jv_i64(tr_jv_get(root, "index"), -1);
-        if (idx >= 0 && idx < TR_GAMEPAD_MAX) tr_gamepads_remove(s->gamepads, (unsigned)idx);
+        if (idx == 0) {
+            pthread_mutex_lock(&s->pad_mu);
+            const bool changed = tr_padmix_gone(&s->padmix, TR_PAD_EXT);
+            const tr_padmix_t m = s->padmix;
+            pthread_mutex_unlock(&s->pad_mu);
+            if (changed) pads_changed(s, &m);
+        }
+        if (idx >= 0 && idx < TR_GAMEPAD_MAX) {
+            /* Without a virtual Deck the first pad stays for the viewer's own controls. */
+            if (idx > 0 || !s->padmix.here[TR_PAD_DECK]) tr_gamepads_remove(s->gamepads, (unsigned)idx);
+            if (s->pads_seen & (1u << idx)) tr_rec_event(s, "input", "\"type\":\"pad-gone\",\"pad\":%d", (int)idx + 1);
+            s->pads_seen &= ~(1u << idx);
+        }
+    } else if (strcmp(type, "pad-players") == 0) {
+        /* The viewer's choice for its own controls next to a connected controller. */
+        const char *mode = tr_jv_str(tr_jv_get(root, "mode"), "auto");
+        pthread_mutex_lock(&s->pad_mu);
+        s->padmix.mode = strcmp(mode, "one") == 0 ? TR_PADS_ONE : strcmp(mode, "two") == 0 ? TR_PADS_TWO : TR_PADS_AUTO;
+        pthread_mutex_unlock(&s->pad_mu);
     } else if (strcmp(type, "text") == 0 && in) {
         /* Soft keyboard / IME commit text (web/input-touch.js). */
         const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
@@ -770,8 +888,7 @@ static void deck_fallback(tr_session_t *s, const uint8_t *r) {
     if (!tr_steamdeck_valid_input(r, TR_DECK_REPORT)) return;
     tr_gamepad_state_t st;
     tr_steamdeck_to_gamepad(r, &st);
-    if (!s->gamepads && tr_gamepad_available()) s->gamepads = tr_gamepads_create();
-    tr_gamepads_update(s->gamepads, 0, &st);
+    tr_gamepads_update(session_pads(s), 0, &st);
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
     const bool touch = r[10] & 0x10;
     const int x = (int16_t)(r[20] | r[21] << 8), y = (int16_t)(r[22] | r[23] << 8);
@@ -864,8 +981,16 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     if (op == 0x43 && len == 1 + TR_DECK_REPORT) {
         /* BIN_STEAMDECK: [1..64] = raw Deck input report from WebHID. */
         tr_rec_pad(s, data + 1);
-        if (s->steamdeck) tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
-        else deck_fallback(s, data + 1);
+        if (!tr_steamdeck_valid_input(data + 1, TR_DECK_REPORT)) return;
+        const tr_pad_route_t route = pads_route(s, TR_PAD_DECK, tr_padmix_deck_active(data + 1));
+        if (route == TR_PAD_OWN) {
+            tr_gamepad_state_t st;
+            tr_steamdeck_to_gamepad(data + 1, &st);
+            tr_gamepads_update(session_pads(s), TR_GAMEPAD_EXTRA, &st);
+        } else if (route == TR_PAD_FIRST) {
+            if (s->steamdeck) tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
+            else deck_fallback(s, data + 1);
+        }
         return;
     }
     if (op == 0x44 && len > 1) {
@@ -877,16 +1002,24 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         unsigned idx;
         tr_gamepad_state_t st;
         if (tr_gamepad_parse_frame(data, len, &idx, &st)) {
-            if (idx == 0) tr_host_controller_start(s);
-            if (idx == 0 && s->steamdeck) {
-                tr_steamdeck_gamepad(s->steamdeck, &st);
+            if (!(s->pads_seen & (1u << idx))) {
+                s->pads_seen |= 1u << idx;
+                fprintf(stderr, "[tailremote] controller: the viewer's controller %u is here\n", idx + 1);
+                tr_rec_event(s, "input", "\"type\":\"pad-here\",\"pad\":%u", idx + 1);
+            }
+            if (memcmp(&s->pad_last[idx], &st, sizeof(st)) != 0) {
+                s->pad_last[idx] = st;
+                tr_rec_event(s, "pads", "\"type\":\"pad\",\"pad\":%u,\"b\":%u,\"a\":[%d,%d,%d,%d],\"lt\":%u,\"rt\":%u", idx + 1, st.buttons,
+                             st.axes[0], st.axes[1], st.axes[2], st.axes[3], st.lt, st.rt);
+            }
+            if (idx > 0) {
+                tr_gamepads_update(session_pads(s), idx, &st);
                 return;
             }
-            if (!s->gamepads && tr_gamepad_available()) {
-                fprintf(stderr, "[tailremote] controller: FALLBACK to a virtual Xbox 360 pad for gamepad %u\n", idx);
-                s->gamepads = tr_gamepads_create();
-            }
-            tr_gamepads_update(s->gamepads, idx, &st);
+            tr_host_controller_start(s);
+            const tr_pad_route_t route = pads_route(s, TR_PAD_EXT, tr_padmix_gamepad_active(&st));
+            if (route == TR_PAD_FIRST) first_pad(s, &st);
+            else if (route == TR_PAD_OWN) tr_gamepads_update(session_pads(s), TR_GAMEPAD_EXTRA, &st);
         }
         return;
     }
@@ -1018,6 +1151,7 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tr_capture_destroy(cap);
     }
     tr_steamdeck_set_haptics(s->steamdeck, NULL, NULL); /* it sends through rtc */
+    tr_gamepads_quiet(s->gamepads);                     /* so do these */
     if (s->rtc) {
         tailrtc_destroy(s->rtc);
         s->rtc = NULL;
@@ -1041,6 +1175,7 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
     }
     pthread_mutex_unlock(&s->media_mu);
     pthread_mutex_destroy(&s->media_mu);
+    pthread_mutex_destroy(&s->pad_mu);
     tr_host_game_session_left(s->host);
     if (s->host) {
         bool watching = false;
