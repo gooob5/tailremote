@@ -1,5 +1,7 @@
 #include "tr_steam.h"
 
+#include "capture/tr_game_window.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -280,31 +282,50 @@ bool tr_steam_client_appid(const char *gameid, char *out, size_t cap) {
     return shortcut;
 }
 
-/* Games that ignore the polite request are ended after a grace period. */
+/* A game's window is asked to close first, so the game can save and end by itself; then its
+ * processes are asked to end, and those still there after a grace period are forced. */
+#define ASK_WINDOW_S 6
 #define KILL_AFTER_S 25
 #define KILL_MAX 256
-typedef struct { int n; int pid[KILL_MAX]; char id[KILL_MAX][24]; } kill_list_t;
+typedef struct { int n; bool asked; int pid[KILL_MAX]; char id[KILL_MAX][24]; } kill_list_t;
 
-static void *kill_late_thread(void *p) {
-    kill_list_t *k = (kill_list_t *)p;
-    sleep(KILL_AFTER_S);
+static int kill_listed(const kill_list_t *k, int sig) {
     int n = 0;
     for (int i = 0; i < k->n; i++) {
         char pid[16], id[24];
         snprintf(pid, sizeof(pid), "%d", k->pid[i]);
         /* Same pid still carrying the same game id: not a reused pid or a new game. */
         if (tr_steam_proc_gameid("/proc", pid, id, sizeof(id)) && strcmp(id, k->id[i]) == 0 &&
-            kill((pid_t)k->pid[i], SIGKILL) == 0)
+            kill((pid_t)k->pid[i], sig) == 0)
             n++;
     }
+    return n;
+}
+
+static void *kill_late_thread(void *p) {
+    kill_list_t *k = (kill_list_t *)p;
+    if (k->asked) {
+        int left = k->n;
+        for (int i = 0; i < ASK_WINDOW_S * 4 && left > 0; i++) {
+            usleep(250 * 1000);
+            left = kill_listed(k, 0);
+        }
+        if (left > 0) left = kill_listed(k, SIGTERM);
+        fprintf(stderr, left ? "[tailremote] steam: asked %d game process(es) still there to end\n"
+                             : "[tailremote] steam: the game closed by itself\n", left);
+    }
+    sleep(k->asked ? KILL_AFTER_S - ASK_WINDOW_S : KILL_AFTER_S);
+    int n = kill_listed(k, SIGKILL);
     if (n) fprintf(stderr, "[tailremote] steam: forced %d game process(es) that did not close\n", n);
     free(k);
     return NULL;
 }
 
-static void kill_late(void) {
+/* False: the games still have to be asked to end by the caller. */
+static bool kill_late(bool asked) {
     kill_list_t *k = (kill_list_t *)calloc(1, sizeof(*k));
-    if (!k) return;
+    if (!k) return false;
+    k->asked = asked;
     k->n = tr_steam_signal_games_in("/proc", 0, k->pid, KILL_MAX);
     if (k->n > KILL_MAX) k->n = KILL_MAX;
     for (int i = 0; i < k->n; i++) {
@@ -313,8 +334,9 @@ static void kill_late(void) {
         (void)tr_steam_proc_gameid("/proc", pid, k->id[i], sizeof(k->id[i]));
     }
     pthread_t th;
-    if (!k->n || pthread_create(&th, NULL, kill_late_thread, k) != 0) { free(k); return; }
+    if (!k->n || pthread_create(&th, NULL, kill_late_thread, k) != 0) { free(k); return false; }
     pthread_detach(th);
+    return asked;
 }
 
 int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max) {
@@ -337,7 +359,9 @@ int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int m
 }
 
 int tr_steam_close_games(void) {
-    kill_late();
+    const int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
+    if (n == 0) return 0;
+    if (kill_late(tr_game_window_close(tr_game_window_find()))) return n;
     return tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
 }
 

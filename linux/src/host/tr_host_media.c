@@ -679,7 +679,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             atomic_store(&g_close_forced, force);
             tr_host_viewer_exit();
             if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
-            int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);
+            int n = tr_steam_close_games();
             fprintf(stderr, "[tailremote] steam: viewer asked to close the game; signalled %d process(es)\n", n);
         }
     } else if (strcmp(type, "gamepad-off") == 0) {

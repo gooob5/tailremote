@@ -306,3 +306,42 @@ void tr_game_window_refocus(uint64_t window) {
     sync(d, 0);
     close_d(d);
 }
+
+/* Start of Xlib's XClientMessageEvent, padded to a whole XEvent. */
+typedef union {
+    struct { int type; unsigned long serial; int send_event; void *display; unsigned long window, message_type; int format; long l[5]; } c;
+    long pad[24];
+} client_event_t;
+
+bool tr_game_window_close(uint64_t window) {
+    if (window <= 1) return false;
+    char out[1024], cmd[128];
+    snprintf(cmd, sizeof(cmd), "xprop -id 0x%llx WM_PROTOCOLS 2>/dev/null", (unsigned long long)window);
+    if (!run(cmd, out, sizeof(out)) || !strstr(out, "WM_DELETE_WINDOW")) return false;
+    static void *lib;
+    if (!lib) lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return false;
+    typedef int (*handler_fn)(void *, void *);
+    void *(*open_d)(const char *) = (void *(*)(const char *))dlsym(lib, "XOpenDisplay");
+    int (*close_d)(void *) = (int (*)(void *))dlsym(lib, "XCloseDisplay");
+    handler_fn (*on_error)(handler_fn) = (handler_fn (*)(handler_fn))dlsym(lib, "XSetErrorHandler");
+    unsigned long (*atom)(void *, const char *, int) = (unsigned long (*)(void *, const char *, int))dlsym(lib, "XInternAtom");
+    int (*send)(void *, unsigned long, int, long, client_event_t *) =
+        (int (*)(void *, unsigned long, int, long, client_event_t *))dlsym(lib, "XSendEvent");
+    int (*sync)(void *, int) = (int (*)(void *, int))dlsym(lib, "XSync");
+    if (!open_d || !close_d || !on_error || !atom || !send || !sync) return false;
+    void *d = open_d(NULL);
+    if (!d) return false;
+    on_error(ignore_x_error); /* kept: see tr_game_window_mapped */
+    client_event_t e;
+    memset(&e, 0, sizeof(e));
+    e.c.type = 33; /* ClientMessage */
+    e.c.window = (unsigned long)window;
+    e.c.message_type = atom(d, "WM_PROTOCOLS", 0);
+    e.c.format = 32;
+    e.c.l[0] = (long)atom(d, "WM_DELETE_WINDOW", 0);
+    const bool ok = send(d, (unsigned long)window, 0, 0, &e) != 0;
+    sync(d, 0);
+    close_d(d);
+    return ok;
+}
