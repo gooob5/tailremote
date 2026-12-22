@@ -177,6 +177,8 @@ void tr_host_teardown_session_resources(tr_session_t *s);
 void tr_host_viewer_exit(void);
 void tr_host_viewer_keep(void);
 void tr_host_viewer_new(void);
+/* Open Big Picture once the game that runs now has ended, if this viewer is still there. */
+void tr_host_bigpicture_later(tr_host_t *host);
 void tr_host_controller_start(tr_session_t *s);
 void tr_host_game_session_left(tr_host_t *host);
 /* Same teardown for a viewer that vanished: its game keeps running. */

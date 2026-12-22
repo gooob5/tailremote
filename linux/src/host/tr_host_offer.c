@@ -487,10 +487,12 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         host->game_active = true; /* kept across the viewer switching to its own display */
         pthread_mutex_unlock(&host->mu);
         /* Reconnecting to a game that kept running: leave it in front, as Remote Play does. */
-        if (tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0)
-            fprintf(stderr, "[tailremote] steam: a game is running; Big Picture left as it is\n");
-        else
+        if (tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0) {
+            fprintf(stderr, "[tailremote] steam: a game is running; Big Picture opens when it ends\n");
+            tr_host_bigpicture_later(host);
+        } else {
             (void)tr_steam_launch_bigpicture();
+        }
     }
 
     if (!published) {

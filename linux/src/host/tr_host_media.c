@@ -318,12 +318,41 @@ void tr_host_viewer_exit(void) {
     if (!atomic_load(&g_viewer_busy)) atomic_store(&g_exit_requested, true);
 }
 
+static atomic_int g_viewer_gen;
+
 void tr_host_viewer_new(void) {
+    atomic_fetch_add(&g_viewer_gen, 1);
     atomic_store(&g_keep_game, false);
     atomic_store(&g_exit_requested, false);
     atomic_store(&g_viewer_busy, false);
     atomic_store(&g_close_forced, false);
 }
+
+/* A viewer asked for Big Picture while a game ran: it opens when that game ends, or only black is left. */
+static void *bigpicture_later_thread(void *p) {
+    tr_host_t *host = (tr_host_t *)p;
+    const int gen = atomic_load(&g_viewer_gen);
+    for (int gone = 0; gone < 2;) {
+        sleep(1);
+        bool viewer = false;
+        pthread_mutex_lock(&host->mu);
+        if (!host->stopping && host->game_active) {
+            for (int i = 0; i < TR_MAX_SESSIONS && !viewer; ++i) viewer = host->sessions[i] != NULL;
+        }
+        pthread_mutex_unlock(&host->mu);
+        if (!viewer || atomic_load(&g_viewer_gen) != gen) return NULL;
+        gone = tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0 ? 0 : gone + 1;
+    }
+    fprintf(stderr, "[tailremote] steam: the game ended; opening Big Picture for the viewer\n");
+    (void)tr_steam_launch_bigpicture();
+    return NULL;
+}
+
+void tr_host_bigpicture_later(tr_host_t *host) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, bigpicture_later_thread, host) == 0) pthread_detach(t);
+}
+
 /* Each launch from a viewer gets a new watch generation: an older watch (and its cancel)
  * stops as soon as a newer launch starts, so it can never touch the new game. */
 static atomic_int g_watch_gen;
