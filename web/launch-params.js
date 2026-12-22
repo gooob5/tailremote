@@ -36,13 +36,18 @@ export function parseLaunchParams(search) {
   return { game, steam, res: parseRes(q.get('res')) };
 }
 
-// The URL wins; otherwise what an earlier load of this tab stored.
+// The URL wins; otherwise what an earlier load of this tab stored (a reload has no parameters).
+// The Deck opens every stream in one tab: a new link without game mode is a desktop stream.
 export function resolveLaunch(search, storage) {
   const fromUrl = parseLaunchParams(search);
   if (fromUrl.game || fromUrl.steam || fromUrl.res) {
     try {
       if (fromUrl.game) storage?.setItem(STORE_KEY, JSON.stringify({ game: true, res: fromUrl.res }));
     } catch {}
+    return fromUrl;
+  }
+  if (String(search || '').replace(/^\?/, '')) {
+    try { storage?.removeItem(STORE_KEY); } catch {}
     return fromUrl;
   }
   try {

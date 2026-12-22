@@ -134,3 +134,12 @@ test('Deck viewer detection and its display size', () => {
   assert.deepEqual(deckDisplaySize(parseLaunchParams('?steam=1')), { width: 1280, height: 800 });
   assert.deepEqual(deckDisplaySize(parseLaunchParams('?res=1600x900')), { width: 1600, height: 900 });
 });
+
+test('a desktop link after a game stream in the same tab is a desktop stream', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  assert.equal(resolveLaunch('?mode=game&res=deck&limits=0,0,0', storage).game, true);
+  assert.equal(resolveLaunch('', storage).game, true); // reload keeps game mode
+  assert.equal(resolveLaunch('?limits=0,0,0', storage).game, false);
+  assert.equal(resolveLaunch('', storage).game, false);
+});
