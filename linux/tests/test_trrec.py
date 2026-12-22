@@ -1,5 +1,5 @@
 """The stream report: a clean recording must be quiet, and every planted fault must be named."""
-import importlib.util, json, os, shutil, struct, sys, tempfile, unittest, contextlib, io
+import importlib.util, json, os, shutil, struct, sys, tempfile, time, unittest, contextlib, io
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("trrec", here + "/../tools/trrec.py")
 R = importlib.util.module_from_spec(spec)
@@ -49,6 +49,8 @@ def make(d, fault=""):
         if fault == "mark":
             f.write("%d %s\n" % (us(30), json.dumps({"type": "rec", "t": int((T0 + 30) * 1000) - 5000, "k": "mark", "text": ""})))
         log = [[int((T0 + 20) * 1000) - 5000, "deckpad: connect timed out"]] if fault == "log" else [[int((T0 + 20) * 1000) - 5000, "volume 100% on 1 audio stream(s)"]]
+        if fault == "decknet":
+            log = [[int((T0 + 20) * 1000) - 5000, "[sys]kernel: wlo1: deauthenticated from 02:00:00:00:00:00 (Reason: 7)"]]
         f.write("%d %s\n" % (us(21), json.dumps({"type": "rec", "t": int((T0 + 21) * 1000) - 5000, "k": "deck", "deck": {"wifi_dbm": -45}, "log": log})))
     head = "t,cpu,core_max,mhz,cpu_c,mem_free,swap_used,psi_mem,psi_io,game_cpu,game_rss,appid,profile,path,gpu,enc,vram,vram_total,gpu_mhz,gpu_w,gpu_c,throttle"
     with open(d + "/host.csv", "w") as f:
@@ -65,6 +67,15 @@ def make(d, fault=""):
             f.write("%.1f,%.3f,10,%d\n" % (1000 / x, x, t * 1e9))
     open(d + "/host.log", "w").write(f"{T0 + 5:.6f} HCPC tailremote[1]: [tailremote] steam: app 7 install state 1\n" + (f"{T0 + 31:.6f} HCPC tailremote[1]: Frame encode failed\n" if fault == "hostlog" else ""))
     open(d + "/closed", "w").close()
+    if fault in ("fatal", "fatalend", "errors"):
+        g = d + "/../src-" + os.path.basename(d) + "/AppData/Local/Game/Saved/Logs"
+        os.makedirs(g)
+        line = lambda s, m: time.strftime("[%Y.%m.%d-%H.%M.%S:000]", time.gmtime(T0 + s)) + "[  1]" + m + "\n"
+        at = {"fatal": 30, "fatalend": N + 1, "errors": 0}[fault]
+        open(g + "/Game.log", "w").write(line(12, "LogInit: Display: fine") + line(20, "LogNet: Error: no answer 17") + line(21, "LogNet: Error: no answer 18") + "-AUTH_PASSWORD=abcdef123456 -x\n" + (line(at, "LogWindows: Error: Fatal error!") if at else ""))
+        open(g + "/Game-backup-2026.01.01.log", "w").write("Fatal error! of the last session\n")
+        R.trgamelogs.collect(d, {(d + "/../src-" + os.path.basename(d), 9)}, {}, 0)
+        shutil.rmtree(d + "/../src-" + os.path.basename(d))
 
 
 class Report(unittest.TestCase):
@@ -95,12 +106,46 @@ class Report(unittest.TestCase):
     def test_faults(self):
         for fault, kind, at in (("capture", "host stream", 30), ("repeats", "host stream", 30), ("sound", "sound", 30), ("pad", "controls", 30), ("stuck", "controls", 12), ("net", "network", 30), ("rtt", "network", 30),
                                 ("stall", "Deck picture", 30), ("loss", "network", 30), ("decode", "Deck decode", 30), ("gapsound", "sound", 30), ("mark", "MARKED", 15), ("log", "log deck", 20),
-                                ("gpu", "game fps", 30), ("heat", "heat", 31), ("saver", "power", 0), ("size", "picture size", 13), ("lost", "end", N), ("left", "end", N), ("never", "launch", 1.5), ("hostlog", "log host", 31)):
+                                ("gpu", "game fps", 30), ("heat", "heat", 31), ("saver", "power", 0), ("size", "picture size", 13), ("lost", "end", N), ("left", "end", N), ("never", "launch", 1.5), ("hostlog", "log host", 31), ("decknet", "log deck-sys", 20), ("fatal", "log Game.log", 30)):
             with self.subTest(fault):
                 p, text = self.run_one(fault)
                 self.assertTrue([x for x in p if x[3] == kind and abs(x[0] - at) <= 1.6], (fault, p))
                 self.assertLessEqual(len(p), 2, (fault, p))
         self.assertIn("graphics card full", self.run_one("gpu")[1])
+
+    def test_game_logs(self):
+        for fault in ("errors", "fatalend"):  # plain errors, and a crash that Exit caused, are only information
+            p, text = self.run_one(fault)
+            self.assertEqual(p, [], fault)
+            self.assertIn("no answer 17 (2 times)", text)
+            self.assertNotIn("last session", text)
+
+    def test_collect(self):
+        d = tempfile.mkdtemp()
+        try:
+            up = d + "/up/AppData"
+            for f, b in (("Local/G/Saved/Logs/G.log", b"-AUTH_PASSWORD=abcdef123456 token: qwertyuiop ok=1\n"), ("Local/G/Saved/webcache_1/Logs/x.log", b"no"), ("Local/G/Saved/Crashes/U-1/UEMinidump.dmp", b"MDMP"),
+                         ("Local/G/Saved/Crashes/U-1/CrashContext.runtime-xml", b"<x>why</x>"), ("LocalLow/C/G/Player.log", b"x" * (6 << 20)), ("Local/G/save.sav", b"no")):
+                os.makedirs(os.path.dirname(f"{up}/{f}"), exist_ok=True)
+                open(f"{up}/{f}", "wb").write(b)
+            os.makedirs(up + "/Local/Old/Logs")
+            open(up + "/Local/Old/Logs/old.log", "w").write("old")
+            os.utime(up + "/Local/Old/Logs/old.log", (1, 1))
+            grow = d + "/console-linux.txt"
+            open(grow, "w").write("before\nafter\n")
+            os.makedirs(d + "/rec")
+            R.trgamelogs.collect(d + "/rec", {(up, 9)}, {grow: 7}, time.time() - 60)
+            ix = json.load(open(d + "/rec/gamelogs/index.json"))
+            got = {f["file"]: open(d + "/rec/gamelogs/" + f["file"]).read() for f in ix["files"]}
+            self.assertEqual(set(got), {"G.log", "CrashContext.runtime-xml", "Player.log", "steam-console-linux.txt"})
+            self.assertEqual(got["steam-console-linux.txt"], "after\n")
+            self.assertNotIn("abcdef", got["G.log"])
+            self.assertNotIn("qwerty", got["G.log"])
+            self.assertIn("ok=1", got["G.log"])
+            self.assertLess(len(got["Player.log"]), 4 << 20 | 100)
+            self.assertEqual({c["what"] for c in ix["crashes"]}, {"memory dump", "crash report"})
+        finally:
+            shutil.rmtree(d)
 
 
 if __name__ == "__main__":

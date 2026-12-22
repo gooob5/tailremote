@@ -6,14 +6,19 @@
   trrec.py rows   REC T0 T1         the second-by-second table between two times
   trrec.py inputs REC T0 T1         buttons, sticks, touches, keys
   trrec.py log    REC [T0 T1]       every log line of both machines on one clock
+  trrec.py game   REC [WORDS]       the game's own logs: the files and their errors, or every line with WORDS (a regex)
   trrec.py frames REC T0 T1 [N]     one image with N pictures of the stream between two times
   trrec.py redo   REC               write the report again
 Times are m:ss or seconds from the start of the recording. The host runs: trrec.py live DIR
 
 Files of a recording: report.md, report.json, seconds.csv, overview.jpg, problem-*.jpg, play.mkv (picture and
 sound, its clock is the recording's), input.bin.gz, events.jsonl, viewer.jsonl (the Deck's own numbers),
-host.csv, host.log, system.log, *.csv from MangoHud (every frame the game drew)."""
+host.csv, host.log, system.log, *.csv from MangoHud (every frame the game drew), gamelogs/ (see trgamelogs.py).
+The Deck's system warnings and network messages come with its plugin's log lines, as deck-sys."""
 import csv, glob, gzip, io, json, os, re, shutil, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import trgamelogs
 
 ROOT = os.path.expanduser("~/.local/share/tailremote/rec")
 KEEP_GB, KEEP_FREE_GB = 40, 40       # videos: oldest go first; reports stay
@@ -25,12 +30,13 @@ RAWB = {"R2": (8, 0), "L2": (8, 1), "R1": (8, 2), "L1": (8, 3), "Y": (8, 4), "B"
 AXES = {"LS": (48, 50), "RS": (52, 54), "LPad": (16, 18), "RPad": (20, 22)}
 HARMLESS = re.compile(r"haptic report|frame limit|install state|rec: |profile: .*(applied|restored|no settings)|error -19|adbusers", re.I)
 BADLOG = re.compile(r"\b(error|errors|failed|failure|fail|timed? ?out|refused|fallback|can't|cannot|never|crash|segfault|"
-                    r"Xid|oom|out of memory|killed process|not responding|reset|gone|lost|reconnecting)\b", re.I)
+                    r"Xid|oom|out of memory|killed process|not responding|reset|gone|lost|reconnecting|deauth\w*|disconnect\w*|beacon|dumped core)\b", re.I)
+WIFI = re.compile(r"(deauth|disconnect|beacon|carrier|link (is )?(down|lost)|connection.{0,20}(lost|failed)|firmware|rtw_?88|wlo\d.*(fail|error|timed))", re.I)
 
 
 def rd(p, d=""):
     try:
-        with open(p) as f:
+        with open(p, errors="replace") as f:
             return f.read()
     except OSError:
         return d
@@ -73,6 +79,7 @@ def tail_path():
 def live(d):
     os.nice(10)
     procs, start = [], time.time()
+    roots, sizes, known = set(), trgamelogs.marks(), set()
 
     def bg(cmd, out):
         f = open(os.path.join(d, out), "w")
@@ -97,6 +104,9 @@ def live(d):
         now = time.time()
         if tick % 5 == 0:
             pids = game_pids()
+            for p in set(pids) - known:
+                roots |= trgamelogs.places(p)
+            known = set(pids)
         if tick % 15 == 0:
             prof = subprocess.run(["powerprofilesctl", "get"], capture_output=True, text=True).stdout.strip()
             path = tail_path()
@@ -132,6 +142,10 @@ def live(d):
         time.sleep(max(0.05, 1 - (time.time() - now)))
     for p in procs:
         p.terminate()
+    try:
+        trgamelogs.collect(d, roots | trgamelogs.native_places(), sizes, start)
+    except Exception as e:
+        print("game logs: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     finish(d)
 
 
@@ -189,6 +203,8 @@ class Rec:
         self.hostlog = [(t - self.t0, "host", m) for t, u, m in lines_unix(j("host.log"))]
         self.syslog = [(t - self.t0, u, m) for t, u, m in lines_unix(j("system.log"))]
         self.decklog = sorted({(t / 1000 + self.off - self.t0, "deck", m) for _, o in self.viewer if o.get("k") == "deck" for t, m in o.get("log") or []})
+        self.decklog = [(s, "deck-sys", m[5:]) if m.startswith("[sys]") else (s, u, m) for s, u, m in self.decklog]
+        self.gfiles, self.gcrash, self.glines = trgamelogs.read(d, self.t0)
         # Every frame the game drew (MangoHud): its clock counts from the log's start.
         g = []
         for f in glob.glob(j("*_20??-*.csv")):
@@ -462,8 +478,25 @@ def analyse(R, T, pictures=None):
         seen.setdefault((src, key), []).append((s, m))
     for (src, _), v in seen.items():
         ours = src in ("host", "deck")
-        w = 2 if ours or re.search(r"Xid|oom|segfault|killed process", v[0][1], re.I) else 1
+        w = 2 if ours or re.search(r"Xid|oom|segfault|killed process", v[0][1], re.I) or src == "deck-sys" and WIFI.search(v[0][1]) else 1
         add(v[0][0], v[-1][0], w, "log " + src, v[0][1][:170] + (" (%d times)" % len(v) if len(v) > 1 else ""))
+    # --- the game's own logs
+    # Closing a game from outside can look like a crash in its log: only what came before that is serious.
+    for c in R.gcrash:
+        if c["s"] > -2:
+            game = c["what"] != "a program crashed on the PC"
+            add(c["s"], c["s"], (3 if game else 2) if c["s"] < R.off_t - 1 else 1, "crash", "%s: %s" % (c["what"], c["path"]))
+    seen = {}
+    for s, f, fatal, m in R.glines:
+        if s is None or s > -2:
+            seen.setdefault((f, fatal, re.sub(r"[0-9a-fx]{4,}|\d+", "#", trgamelogs.UE.sub("", m))[:80]), []).append((s, m))
+    for fatal, most in ((True, 4), (False, 4)):
+        q = sorted((k for k in seen if k[1] == fatal), key=lambda k: -len(seen[k]))
+        for k in q[:most]:
+            v = seen[k]
+            at = next((s for s, _ in v if s is not None), None)
+            w = 1 if not fatal or at is not None and at >= R.off_t - 1 else 2
+            add(at or 0, at or 0, w, "log " + k[0], v[0][1][:170] + (" (%d times)" % len(v) if len(v) > 1 else "") + ("" if at is not None else " (time unknown)"))
     # --- how it ended
     if R.why in ("viewer lost",) or R.why.startswith("the recording"):
         add(R.stop, R.stop, 2, "end", "the stream did not end normally: " + R.why)
@@ -536,12 +569,15 @@ def report(R, T, S, P, video):
         o.append("%d. [%s] %s **%s**: %s%s%s" % (i, names[p[2]], span, p[3], p[4], more, " (problem-%d.jpg)" % p[6] if len(p) > 6 else ""))
     if not any(p[2] > 1 for p in P):
         o.append("None found.")
-    info = [p for p in P if p[2] == 1][:15]
+    info = [p for p in P if p[2] == 1][:20]
     if info:
         o += ["", "For information:"] + ["- %s %s: %s%s" % (ms(p[0]), p[3], p[4], " (%d times)" % len(p[5]) if len(p[5]) > 1 else "") for p in info]
     o += ["", "## What happened", ""]
     for s, m in story(R):
         o.append("- %s %s" % (ms(s), m))
+    if R.gfiles:
+        o += ["", "## The game's own logs (gamelogs/)", ""]
+        o += ["- %s: %s KB, %d error lines" % (f["file"], max(1, f["bytes"] >> 10), f["errors"]) for f in R.gfiles]
     o += ["", "## Every 10 seconds", "", "time | game fps (worst ms) | new | sent | shown (gap ms) | rtt | lost | gpu % | vram | cores | input", "-|-|-|-|-|-|-|-|-|-|-"]
     step = 10 if len(T) <= 900 else 60
     A = lambda r, k, fn: (lambda q: fn(q) if q else "")([x[k] for x in r if isinstance(x.get(k), (int, float))])
@@ -549,7 +585,7 @@ def report(R, T, S, P, video):
         r = T[i:i + step]
         o.append("%s %s | %s (%s) | %s | %s | %s (%s) | %s | %s | %s | %s | %s | %s" % (ms(i).split(".")[0], r[0]["phase"], A(r, "game_fps", min), A(r, "game_max_ms", max), A(r, "new", min), A(r, "sent", min), A(r, "shown", min), A(r, "show_gap", max),
                  A(r, "rtt", max), A(r, "lost", sum), A(r, "gpu", max), A(r, "vram", max), A(r, "core_max", max), "yes" if A(r, "active", max) else ""))
-    o += ["", "Video: " + video, "Read more: trrec.py rows|inputs|log|frames %s T0 T1" % os.path.basename(R.d), ""]
+    o += ["", "Video: " + video, "Read more: trrec.py rows|inputs|log|game|frames %s T0 T1" % os.path.basename(R.d), ""]
     open(R.d + "/report.md", "w").write("\n".join(o))
     json.dump({"summary": S, "problems": P}, open(R.d + "/report.json", "w"), indent=1)
 
@@ -797,6 +833,21 @@ def main(a):
     if c == "redo":
         finish(d, wait=False)
         return print(rd(d + "/report.md"))
+    if c == "game":
+        R = Rec(d)
+        if len(a) < 3:
+            for f in R.gfiles:
+                print("%s  %d bytes, %d error lines, from %s" % (f["file"], f["bytes"], f["errors"], f["from"]))
+            for x in R.gcrash:
+                print("CRASH %s %s %s" % (ms(x["s"]), x["what"], x["path"]))
+            for s, f, fatal, m in R.glines[:200]:
+                print("%s %s%s: %s" % ("-" if s is None else ms(s), f, " FATAL" if fatal else "", m))
+            return None if R.gfiles else print("no game logs in this recording")
+        for f in R.gfiles:
+            for i, l in enumerate(rd(d + "/gamelogs/" + f["file"]).splitlines(), 1):
+                if re.search(a[2], l, re.I):
+                    print("%s:%d %s" % (f["file"], i, l[:300]))
+        return
     t = [secs(x) for x in a[2:4]]
     if c == "rows":
         rows = [r for r in csv.DictReader(open(d + "/seconds.csv")) if t[0] <= float(r["s"]) <= t[1]]
