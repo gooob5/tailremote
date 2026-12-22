@@ -98,6 +98,29 @@ bool tr_gamepad_parse_frame(const uint8_t *d, size_t len, unsigned *index, tr_ga
     return true;
 }
 
+void tr_new_pad_start(tr_new_pad_t *w, uint64_t now) {
+    memset(w, 0, sizeof(*w));
+    w->until = now + TR_PAD_OPEN_MS;
+}
+
+bool tr_new_pad_put(tr_new_pad_t *w, const tr_gamepad_state_t *st) {
+    if (!w->until) return false;
+    if (st->buttons) {
+        w->press = *st;
+        w->pressed = true;
+    }
+    w->now = *st;
+    return true;
+}
+
+bool tr_new_pad_step(tr_new_pad_t *w, uint64_t now, tr_gamepad_state_t *out) {
+    if (!w->until || now < w->until) return false;
+    *out = w->pressed ? w->press : w->now;
+    w->until = w->pressed ? now + TR_PAD_PRESS_MS : 0;
+    w->pressed = false;
+    return true;
+}
+
 #define RUMBLE_AGAIN_MS 1000
 #define RUMBLE_MAX_MS   2000
 
@@ -145,6 +168,7 @@ struct tr_gamepads {
     pthread_mutex_t mu;
     int fd[TR_GAMEPAD_PADS];
     tr_gamepad_state_t last[TR_GAMEPAD_PADS];
+    tr_new_pad_t fresh[TR_GAMEPAD_PADS];
     tr_rumble_t rumble[TR_GAMEPAD_PADS];
     pthread_mutex_t fn_mu; /* fn, and held while it runs; never together with mu */
     tr_gamepad_rumble_fn fn;
@@ -261,6 +285,14 @@ static void ff_events(tr_gamepads_t *g, int i) {
     }
 }
 
+/* g->mu held */
+static void send_state(tr_gamepads_t *g, unsigned i, const tr_gamepad_state_t *st) {
+    tr_gamepad_event_t ev[24];
+    int n = tr_gamepad_diff(&g->last[i], st, ev, 24);
+    if (n > 0) write_events(g->fd[i], ev, n);
+    g->last[i] = *st;
+}
+
 static void *rumble_thread(void *arg) {
     tr_gamepads_t *g = arg;
     while (!atomic_load(&g->stop)) {
@@ -279,6 +311,8 @@ static void *rumble_thread(void *arg) {
             unsigned ms;
             pthread_mutex_lock(&g->mu);
             ff_events(g, i);
+            tr_gamepad_state_t st;
+            if (g->fd[i] >= 0 && tr_new_pad_step(&g->fresh[i], now_ms(), &st)) send_state(g, (unsigned)i, &st);
             const bool tell = tr_rumble_step(&g->rumble[i], now_ms(), &strong, &weak, &ms);
             pthread_mutex_unlock(&g->mu);
             if (!tell) continue;
@@ -317,14 +351,10 @@ bool tr_gamepads_update(tr_gamepads_t *g, unsigned index, const tr_gamepad_state
     if (g->fd[index] < 0) {
         g->fd[index] = open_pad(index);
         memset(&g->last[index], 0, sizeof(g->last[index]));
+        tr_new_pad_start(&g->fresh[index], now_ms());
     }
     bool ok = g->fd[index] >= 0;
-    if (ok) {
-        tr_gamepad_event_t ev[24];
-        int n = tr_gamepad_diff(&g->last[index], st, ev, 24);
-        if (n > 0) write_events(g->fd[index], ev, n);
-        g->last[index] = *st;
-    }
+    if (ok && !tr_new_pad_put(&g->fresh[index], st)) send_state(g, index, st);
     pthread_mutex_unlock(&g->mu);
     return ok;
 }

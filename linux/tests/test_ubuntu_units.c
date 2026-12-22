@@ -611,6 +611,9 @@ static void test_padmix(void) {
     m.mode = TR_PADS_TWO;
     mix_run(&m, 0, 0, 200, &d, &e);
     CHECK(m.two && d == TR_PAD_FIRST && e == TR_PAD_OWN);
+    CHECK(tr_padmix_mode(&m, TR_PADS_AUTO) && !tr_padmix_mode(&m, TR_PADS_AUTO));
+    mix_run(&m, 0, 1, 1000, &d, &e);
+    CHECK(!m.two && e == TR_PAD_FIRST && d == TR_PAD_DROP);
 
     /* In use: not a drifting stick, not a thumb resting on one. */
     tr_gamepad_state_t st;
@@ -624,6 +627,30 @@ static void test_padmix(void) {
     CHECK(!tr_padmix_deck_active(r));
     r[10] = 0x10;
     CHECK(tr_padmix_deck_active(r));
+}
+
+static void test_new_pad(void) {
+    tr_new_pad_t w;
+    tr_gamepad_state_t none, a, out;
+    memset(&none, 0, sizeof(none));
+    a = none;
+    a.buttons = 1u << TR_GP_A;
+    /* The press that made the pad is over before a game has opened it. */
+    tr_new_pad_start(&w, 1000);
+    CHECK(tr_new_pad_put(&w, &a) && tr_new_pad_put(&w, &none));
+    CHECK(!tr_new_pad_step(&w, 1000 + TR_PAD_OPEN_MS - 1, &out));
+    CHECK(tr_new_pad_step(&w, 1500, &out) && out.buttons == a.buttons);
+    CHECK(tr_new_pad_put(&w, &none) && !tr_new_pad_step(&w, 1500 + TR_PAD_PRESS_MS - 1, &out));
+    CHECK(tr_new_pad_step(&w, 1500 + TR_PAD_PRESS_MS, &out) && out.buttons == 0);
+    /* From here on nothing waits. */
+    CHECK(!tr_new_pad_put(&w, &a) && !tr_new_pad_step(&w, 9000, &out));
+    /* Still held: it stays held. A stick alone just arrives when the pad is ready. */
+    tr_new_pad_start(&w, 1000);
+    CHECK(tr_new_pad_put(&w, &a) && tr_new_pad_step(&w, 1500, &out) && out.buttons == a.buttons);
+    CHECK(tr_new_pad_step(&w, 1580, &out) && out.buttons == a.buttons && !w.until);
+    tr_new_pad_start(&w, 1000);
+    none.axes[0] = 9000;
+    CHECK(tr_new_pad_put(&w, &none) && tr_new_pad_step(&w, 1500, &out) && out.axes[0] == 9000 && !w.until);
 }
 
 static void test_rumble(void) {
@@ -1070,6 +1097,7 @@ int main(void) {
     test_monitor_layout();
     test_gamepad();
     test_padmix();
+    test_new_pad();
     test_rumble();
     test_steamdeck();
     test_steam();

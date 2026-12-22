@@ -10,6 +10,8 @@
 
 const BUTTON_COUNT = 17; // W3C standard gamepad buttons
 const PAD_HEARTBEAT_MS = 100; // resend unchanged state so a lost frame cannot leave a button held
+const PAD_REPEAT_MS = 8; // the same just after a change: frames can get lost, and a tap is over before the next heartbeat
+const PAD_REPEAT_FOR_MS = 40;
 const PAD_POLL_MS = 4;
 const MAX_PADS = 4;
 
@@ -187,8 +189,10 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
       if (slot < 0) continue;
       const state = padState(pad); if ((state.buttons & 0xc00) === 0xc00) state.buttons = (state.buttons & ~0xc00) | 0x10000; if (now < guideUntil) state.buttons |= 0x10000;
       const prev = last.get(slot);
-      if (prev && sameState(prev.state, state) && now - prev.at < PAD_HEARTBEAT_MS) continue;
-      if (send({ type: 'gamepad', index: slot, ...state }) !== false) last.set(slot, { state, at: now });
+      const same = prev && sameState(prev.state, state);
+      const pressed = prev && prev.state.buttons === state.buttons ? prev.pressed : now;
+      if (same && now - prev.at < (now - pressed < PAD_REPEAT_FOR_MS ? PAD_REPEAT_MS : PAD_HEARTBEAT_MS)) continue;
+      if (send({ type: 'gamepad', index: slot, ...state }) !== false) last.set(slot, { state, at: now, pressed });
     }
   }
 
@@ -202,6 +206,8 @@ export function installGameInput({ stage, button, send, getHost, setHostCursor, 
   }
 
   win.addEventListener('gamepadconnected', ensurePolling);
+  // A launcher that feeds its own controllers says when a button changed, so no tap falls between two polls.
+  win.addEventListener('tailremote-pad-changed', () => { if (pollTimer) poll(); });
   win.addEventListener('gamepaddisconnected', (event) => {
     // Let go of the keys and mouse buttons it held.
     desktopPad?.({ index: event.gamepad.index, connected: false, buttons: [], axes: [] }, performance.now());

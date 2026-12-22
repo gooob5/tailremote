@@ -870,8 +870,10 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         /* The viewer's choice for its own controls next to a connected controller. */
         const char *mode = tr_jv_str(tr_jv_get(root, "mode"), "auto");
         pthread_mutex_lock(&s->pad_mu);
-        s->padmix.mode = strcmp(mode, "one") == 0 ? TR_PADS_ONE : strcmp(mode, "two") == 0 ? TR_PADS_TWO : TR_PADS_AUTO;
+        const bool changed = tr_padmix_mode(&s->padmix, strcmp(mode, "one") == 0 ? TR_PADS_ONE : strcmp(mode, "two") == 0 ? TR_PADS_TWO : TR_PADS_AUTO);
+        const tr_padmix_t m = s->padmix;
         pthread_mutex_unlock(&s->pad_mu);
+        if (changed) pads_changed(s, &m);
     } else if (strcmp(type, "text") == 0 && in) {
         /* Soft keyboard / IME commit text (web/input-touch.js). */
         const char *text = tr_jv_str(tr_jv_get(root, "text"), "");

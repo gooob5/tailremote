@@ -227,3 +227,27 @@ test('desktop pad: two controllers do not disturb each other, an unplugged one l
   desk({ index: 0, connected: false, buttons: [], axes: [] }, 6);
   assert.deepEqual(sent, [['Enter', 'down'], ['Enter', 'up']]);
 });
+
+test('pads: a tap between two polls is sent, and repeated in case it gets lost', async () => {
+  const win = new EventTarget();
+  const pad = { index: 100, connected: true, mapping: 'standard', id: 'x', axes: [0, 0, 0, 0], buttons: [{ pressed: false, value: 0 }] };
+  let tick;
+  Object.assign(win, { navigator: { getGamepads: () => [pad] }, setInterval: (f) => { tick = f; return 1; }, clearInterval() {} });
+  const sent = [];
+  installGameInput({ stage: {}, send: (e) => { sent.push(e.buttons); }, getHost: () => ({ gamepads: true }), win, doc: new EventTarget() }).refresh();
+  tick();
+  for (const on of [true, false]) {
+    pad.buttons[0] = { pressed: on, value: on ? 1 : 0 };
+    win.dispatchEvent(new Event('tailremote-pad-changed'));
+  }
+  assert.deepEqual(sent, [0, 1, 0]);
+  await new Promise((r) => setTimeout(r, 12));
+  tick();
+  assert.deepEqual(sent, [0, 1, 0, 0]);
+  await new Promise((r) => setTimeout(r, 45));
+  tick();
+  sent.length = 0;
+  await new Promise((r) => setTimeout(r, 12));
+  tick();
+  assert.deepEqual(sent, []);
+});

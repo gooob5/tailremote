@@ -45,6 +45,15 @@ tr_pad_route_t tr_padmix_input(tr_padmix_t *m, int who, bool active, uint64_t no
     return m->two ? TR_PAD_OWN : TR_PAD_DROP;
 }
 
+bool tr_padmix_mode(tr_padmix_t *m, int mode) {
+    if (m->mode == mode) return false;
+    const bool changed = m->two;
+    m->mode = mode;
+    m->two = false;
+    m->both_since = m->taken = 0;
+    return changed;
+}
+
 bool tr_padmix_gone(tr_padmix_t *m, int who) {
     if (!m->here[who]) return false;
     const bool changed = m->two || m->holder == who;

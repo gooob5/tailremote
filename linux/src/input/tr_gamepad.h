@@ -56,6 +56,21 @@ void tr_gamepads_remove(tr_gamepads_t *g, unsigned index);
 void tr_gamepads_quiet(tr_gamepads_t *g);
 void tr_gamepads_destroy(tr_gamepads_t *g);
 
+/* A pad made just now: games need a moment to open it, and the press that made it would be
+ * over by then. So its first press waits, and lasts long enough to be seen. */
+#define TR_PAD_OPEN_MS  500
+#define TR_PAD_PRESS_MS 80
+typedef struct {
+    uint64_t until;  /* 0 = nothing waits */
+    bool pressed;    /* `press` is still to be sent */
+    tr_gamepad_state_t press, now;
+} tr_new_pad_t;
+void tr_new_pad_start(tr_new_pad_t *w, uint64_t now_ms);
+/* Pure: true when st is kept for tr_new_pad_step, false when it can go out at once. */
+bool tr_new_pad_put(tr_new_pad_t *w, const tr_gamepad_state_t *st);
+/* Pure: true when *out has to be sent now. */
+bool tr_new_pad_step(tr_new_pad_t *w, uint64_t now_ms, tr_gamepad_state_t *out);
+
 /* Rumble effects of one pad, as the game uploads and plays them. */
 #define TR_GAMEPAD_EFFECTS 16
 typedef struct {

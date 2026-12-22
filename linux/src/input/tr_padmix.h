@@ -32,6 +32,8 @@ typedef struct {
 /* Input from one of the two; active: a control is held. *changed: the holder or
  * `two` is not what it was (the caller lets go of what the other one held). */
 tr_pad_route_t tr_padmix_input(tr_padmix_t *m, int who, bool active, uint64_t now_ms, bool *changed);
+/* The viewer's choice changed: two people are worked out afresh. True when something changed. */
+bool tr_padmix_mode(tr_padmix_t *m, int mode);
 /* That controller is gone; the other one drives the first controller. True when something changed. */
 bool tr_padmix_gone(tr_padmix_t *m, int who);
 
