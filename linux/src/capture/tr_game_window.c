@@ -3,6 +3,7 @@
 #include "host/tr_steam.h"
 
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,12 +71,6 @@ uint64_t tr_game_window_find(void) {
     return found;
 }
 
-static int ignore_x_error(void *display, void *error) {
-    (void)display;
-    (void)error;
-    return 0;
-}
-
 static bool is_steam_window(uint64_t id) {
     char out[512], cmd[128];
     snprintf(cmd, sizeof(cmd), "xprop -id 0x%llx WM_CLASS _NET_WM_STATE 2>/dev/null", (unsigned long long)id);
@@ -98,9 +93,10 @@ uint64_t tr_game_window_steam(void) {
     return found;
 }
 
-bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h) {
+bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h, uint64_t *surface) {
     char out[1024], cmd[128];
     if (window <= 1) return false;
+    *surface = window;
     snprintf(cmd, sizeof(cmd), "xwininfo -id 0x%llx 2>/dev/null", (unsigned long long)window);
     if (!run(cmd, out, sizeof(out))) return false;
     const char *px = strstr(out, "Absolute upper-left X:"), *py = strstr(out, "Absolute upper-left Y:");
@@ -110,7 +106,130 @@ bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h) {
     *y = atoi(py + 22);
     *w = atoi(pw + 6) & ~1;
     *h = atoi(ph + 7) & ~1;
+    /* A windowed Proton game draws its title bar and frame inside the window: the picture is the
+     * large child window. Lines read "0xID (...): ()  WxH+x+y  +X+Y". */
+    char tree[4096];
+    snprintf(cmd, sizeof(cmd), "xwininfo -children -id 0x%llx 2>/dev/null", (unsigned long long)window);
+    if (run(cmd, tree, sizeof(tree))) {
+        const long whole = (long)*w * *h;
+        for (const char *line = strstr(tree, "\n     0x"); line; line = strstr(line + 1, "\n     0x")) {
+            const char *geo = strstr(line + 1, "  +");
+            const char *end = strchr(line + 1, '\n');
+            if (!geo || (end && geo > end)) continue;
+            const char *size = geo;
+            while (size > line + 1 && size[-1] != ' ') size--;
+            int cw = 0, ch = 0, rx = 0, ry = 0, cx = 0, cy = 0;
+            if (sscanf(size, "%dx%d+%d+%d +%d+%d", &cw, &ch, &rx, &ry, &cx, &cy) == 6 && rx >= 0 && ry >= 0 &&
+                (long)cw * ch < whole && (long)cw * ch * 10 >= whole * 7) {
+                *x = cx;
+                *y = cy;
+                *w = cw & ~1;
+                *h = ch & ~1;
+                *surface = strtoull(line + 1, NULL, 16);
+                break;
+            }
+        }
+    }
     return *w >= 64 && *h >= 64;
+}
+
+static int ignore_x_error(void *display, void *error) {
+    (void)display;
+    (void)error;
+    return 0;
+}
+
+
+bool tr_game_window_visible(uint64_t window) {
+    char out[2048], cmd[128];
+    if (window <= 1) return true;
+    snprintf(cmd, sizeof(cmd), "xwininfo -id 0x%llx 2>/dev/null", (unsigned long long)window);
+    return run(cmd, out, sizeof(out)) && strstr(out, "IsViewable");
+}
+
+/* The start of XWindowAttributes, as far as map_state; the rest is padding. */
+typedef struct {
+    int x, y, width, height, border_width, depth;
+    void *visual;
+    unsigned long root;
+    int class_, bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under;
+    unsigned long colormap;
+    int map_installed, map_state;
+    char rest[128];
+} attributes_t;
+
+bool tr_game_window_mapped(uint64_t window) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static void *d;
+    static int (*attributes)(void *, unsigned long, attributes_t *);
+    if (window <= 1) return true;
+    pthread_mutex_lock(&mu);
+    if (!d) {
+        void *lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (lib) {
+            void *(*open_d)(const char *) = (void *(*)(const char *))dlsym(lib, "XOpenDisplay");
+            void *(*on_error)(int (*)(void *, void *)) = (void *(*)(int (*)(void *, void *)))dlsym(lib, "XSetErrorHandler");
+            attributes = (int (*)(void *, unsigned long, attributes_t *))dlsym(lib, "XGetWindowAttributes");
+            if (open_d && on_error && attributes) {
+                on_error(ignore_x_error);
+                d = open_d(NULL);
+            }
+        }
+    }
+    attributes_t a = {0};
+    const bool mapped = !d || (attributes(d, (unsigned long)window, &a) && a.map_state == 2 /* IsViewable */);
+    pthread_mutex_unlock(&mu);
+    return mapped;
+}
+
+/* The start of Xlib's XImage, up to the function that frees it. */
+typedef struct image {
+    int width, height, xoffset, format;
+    char *data;
+    int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad, depth, bytes_per_line, bits_per_pixel;
+    unsigned long red_mask, green_mask, blue_mask;
+    char *obdata;
+    void *(*create_image)(void);
+    int (*destroy_image)(struct image *);
+} image_t;
+
+bool tr_game_window_painted(uint64_t surface) {
+    static void *lib;
+    if (!lib) lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return true;
+    typedef int (*handler_fn)(void *, void *);
+    void *(*open_d)(const char *) = (void *(*)(const char *))dlsym(lib, "XOpenDisplay");
+    int (*close_d)(void *) = (int (*)(void *))dlsym(lib, "XCloseDisplay");
+    handler_fn (*on_error)(handler_fn) = (handler_fn (*)(handler_fn))dlsym(lib, "XSetErrorHandler");
+    int (*geometry)(void *, unsigned long, unsigned long *, int *, int *, unsigned *, unsigned *, unsigned *, unsigned *) =
+        (int (*)(void *, unsigned long, unsigned long *, int *, int *, unsigned *, unsigned *, unsigned *, unsigned *))
+            dlsym(lib, "XGetGeometry");
+    image_t *(*get)(void *, unsigned long, int, int, unsigned, unsigned, unsigned long, int) =
+        (image_t *(*)(void *, unsigned long, int, int, unsigned, unsigned, unsigned long, int))dlsym(lib, "XGetImage");
+    unsigned long (*pixel)(image_t *, int, int) = (unsigned long (*)(image_t *, int, int))dlsym(lib, "XGetPixel");
+    if (!open_d || !close_d || !on_error || !geometry || !get || !pixel) return true;
+    void *d = open_d(NULL);
+    if (!d) return true;
+    on_error(ignore_x_error); /* kept: see tr_game_window_mapped */
+    unsigned long root = 0;
+    int gx = 0, gy = 0;
+    unsigned w = 0, h = 0, border = 0, depth = 0;
+    bool painted = true; /* a surface that cannot be read is not held back */
+    if (geometry(d, (unsigned long)surface, &root, &gx, &gy, &w, &h, &border, &depth) && w >= 64 && h >= 6) {
+        bool lit = false, read = false;
+        for (unsigned row = 1; row <= 5 && !lit; row++) {
+            image_t *im = get(d, (unsigned long)surface, 0, (int)(h * row / 6), w, 1, ~0UL, 2 /* ZPixmap */);
+            if (!im) continue;
+            read = true;
+            for (unsigned x = 0; x < w && !lit; x += w / 64) lit = (pixel(im, (int)x, 0) & 0xffffffUL) != 0;
+            im->destroy_image(im);
+        }
+        painted = lit || !read;
+    }
+    close_d(d);
+    return painted;
 }
 
 /* XSetInputFocus, through libX11 loaded at run time. Mutter ignores _NET_ACTIVE_WINDOW from the host. */
@@ -131,10 +250,9 @@ void tr_game_window_refocus(uint64_t window) {
     void *d = open_d(NULL);
     if (!d) return;
     /* The window can close or be unmapped first: that error must not end the host. */
-    handler_fn before = on_error(ignore_x_error);
+    on_error(ignore_x_error); /* kept: see tr_game_window_mapped */
     raise(d, (unsigned long)window);
     focus(d, (unsigned long)window, 2 /* RevertToParent */, 0 /* CurrentTime */);
     sync(d, 0);
-    on_error(before);
     close_d(d);
 }

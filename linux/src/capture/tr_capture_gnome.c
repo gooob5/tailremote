@@ -67,6 +67,7 @@ typedef struct {
     tr_mutter_session_t *sess;   /* supervisor thread only */
 
     uint64_t window; /* supervisor thread only: the game window streamed, 0 = a monitor */
+    uint64_t area_window; /* the window the area stream shows */
     tr_pw_video_t       *video;  /* guarded by mu for settle */
 } gcap_t;
 
@@ -135,6 +136,12 @@ static bool open_stream(gcap_t *g) {
     return true;
 }
 
+/* The area shows what is behind the window the moment it closes: drop those frames. */
+static void area_frame(const tr_frame_t *f, void *ud) {
+    gcap_t *g = (gcap_t *)ud;
+    if (g->on_frame && tr_game_window_mapped(g->area_window)) g->on_frame(f, g->userdata);
+}
+
 /* Record the part of the screen the window covers: the window alone, without Mutter's RecordWindow,
  * which crashes GNOME Shell on games. The previous stream stays until the new one is up. */
 static bool open_area(gcap_t *g, int x, int y, int w, int h) {
@@ -150,8 +157,9 @@ static bool open_area(gcap_t *g, int x, int y, int w, int h) {
     }
     close_stream(g);
     g->sess = s;
+    g->area_window = g->window;
     tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
-    tr_pw_video_set_sink(v, g->on_frame, g->userdata);
+    tr_pw_video_set_sink(v, area_frame, g);
     pthread_mutex_lock(&g->mu);
     g->video = v;
     pthread_mutex_unlock(&g->mu);
@@ -187,11 +195,14 @@ static void *supervisor_main(void *arg) {
     int backoff_ms = 250;
     bool opened = !tr_capture_game_window() && open_stream(g);
     int shown[4] = {0, 0, 0, 0};
+    uint64_t drawn = 0, pending = 0;
+    time_t pending_since = 0;
     pthread_mutex_lock(&g->mu);
     while (!g->stop) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
-        int wait_ms = opened ? 300 : !g->is_virtual && tr_capture_game_window() ? 33 : backoff_ms;
+        const bool gated = !g->is_virtual && tr_capture_game_window(); /* window streams look often */
+        int wait_ms = opened ? (gated ? 100 : 300) : gated ? 33 : backoff_ms;
         ts.tv_nsec += (long)(wait_ms % 1000) * 1000000L;
         ts.tv_sec += wait_ms / 1000 + ts.tv_nsec / 1000000000L;
         ts.tv_nsec %= 1000000000L;
@@ -208,18 +219,43 @@ static void *supervisor_main(void *arg) {
                 opened = false;
                 memset(shown, 0, sizeof(shown));
             }
+            if (opened && !tr_game_window_visible(g->window)) {
+                close_stream(g); /* a splash screen or the game closed: not what was behind it */
+                opened = false;
+                memset(shown, 0, sizeof(shown));
+            }
             uint64_t win = tr_game_window_focused(g->window);
             if (!win && tr_capture_steam_waiting()) win = tr_game_window_steam();
+            if (win && !tr_game_window_visible(win)) win = 0;
             if (win) {
                 g->window = win;
                 int r[4] = {0, 0, 0, 0};
-                bool area = tr_game_window_rect(win, &r[0], &r[1], &r[2], &r[3]);
+                uint64_t surface = 0;
+                bool area = tr_game_window_rect(win, &r[0], &r[1], &r[2], &r[3], &surface);
+                /* Black until the window has drawn (45 s at most, in case its pixels stay unreadable). */
+                if (area && !tr_capture_steam_waiting() && surface != drawn) {
+                    if (surface != pending) {
+                        pending = surface;
+                        pending_since = time(NULL);
+                    }
+                    if (tr_game_window_painted(surface) || time(NULL) - pending_since >= 45) {
+                        drawn = surface;
+                    } else {
+                        if (opened) {
+                            close_stream(g);
+                            opened = false;
+                            memset(shown, 0, sizeof(shown));
+                        }
+                        area = false;
+                        r[2] = -1; /* not the monitor either */
+                    }
+                }
                 if (area && (!opened || memcmp(r, shown, sizeof(r)) != 0)) {
                     if (open_area(g, r[0], r[1], r[2], r[3])) {
                         opened = true;
                         memcpy(shown, r, sizeof(r));
                     }
-                } else if (!area && !opened) {
+                } else if (!area && !opened && r[2] == 0) {
                     opened = open_stream(g); /* a game drawing without XWayland: the monitor */
                 }
                 if (tr_capture_steam_waiting()) tr_game_window_refocus(win);

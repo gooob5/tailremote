@@ -20,7 +20,14 @@ bool tr_capture_steam_waiting(void);
 /* Steam's desktop window to show then (focused, or the newest one); 0 if none. */
 uint64_t tr_game_window_steam(void);
 /* The window's place on the screen; false if unknown. */
-bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h);
+bool tr_game_window_rect(uint64_t window, int *x, int *y, int *w, int *h, uint64_t *surface);
+/* False once the window has closed or been hidden: its area then shows what was behind it. */
+bool tr_game_window_visible(uint64_t window);
+/* The same, cheap enough to ask for every frame. */
+bool tr_game_window_mapped(uint64_t window);
+/* False while the surface is still all black. A new window shows the desktop behind it until the
+ * game first draws, so nothing of its area may be streamed before. */
+bool tr_game_window_painted(uint64_t surface);
 /* Activate the game's X window again (not Big Picture, not a Wayland game). */
 void tr_game_window_refocus(uint64_t window);
 /* The newest window of a game, focused or not; 0 if none. */
