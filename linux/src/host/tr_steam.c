@@ -336,9 +336,13 @@ int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int m
     return n;
 }
 
-int tr_steam_close_session(void) {
+int tr_steam_close_games(void) {
     kill_late();
-    int n = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+    return tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+}
+
+int tr_steam_close_session(void) {
+    int n = tr_steam_close_games();
     char exe[512];
     const char *argv[6];
     tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));

@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
+#include "tr_audio_gain.h"
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
 #include "gnome/tr_clipboard_gnome.h"
@@ -646,7 +647,9 @@ static void test_steam_running(void) {
 
 static void test_steam_close_games(void) {
     /* Two real processes: a "game" (SteamGameId in its environment) and an
-     * unrelated one. Only the game is asked to end. */
+     * unrelated one. Only the game is asked to end. They are looked up through a
+     * directory linking to just these two, so a game being played on this
+     * computer is never touched. */
     pid_t game = fork();
     if (game == 0) {
         char *const env[] = {"SteamGameId=730", NULL};
@@ -661,23 +664,68 @@ static void test_steam_close_games(void) {
     }
     CHECK(game > 0 && other > 0);
     usleep(300000);
+    char dir[] = "/tmp/tr-games-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    const pid_t both[2] = {game, other};
+    for (int i = 0; i < 2; ++i) {
+        char from[64], to[96];
+        snprintf(from, sizeof(from), "/proc/%d", (int)both[i]);
+        snprintf(to, sizeof(to), "%s/%d", dir, (int)both[i]);
+        CHECK(symlink(from, to) == 0);
+    }
     int pids[16];
-    int n = tr_steam_signal_games_in("/proc", 0, pids, 16); /* count only */
+    int n = tr_steam_signal_games_in(dir, 0, pids, 16); /* count only */
     bool saw_game = false, saw_other = false;
     for (int i = 0; i < n && i < 16; ++i) {
         if (pids[i] == game) saw_game = true;
         if (pids[i] == other) saw_other = true;
     }
     CHECK(saw_game && !saw_other);
-    CHECK(tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0) >= 1);
+    CHECK(tr_steam_signal_games_in(dir, SIGTERM, NULL, 0) == 1);
     int st = 0;
     CHECK(waitpid(game, &st, 0) == game && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
     CHECK(kill(other, 0) == 0); /* still alive */
     kill(other, SIGKILL);
     waitpid(other, &st, 0);
+    for (int i = 0; i < 2; ++i) {
+        char to[96];
+        snprintf(to, sizeof(to), "%s/%d", dir, (int)both[i]);
+        unlink(to);
+    }
+    rmdir(dir);
+}
+
+static void test_audio_gain(void) {
+    enum { N = 960 };
+    float pcm[N * 2];
+    float level = 0.0f, max = 0.0f;
+    /* Quiet sound: simply 3x louder. */
+    for (int i = 0; i < N * 2; ++i) pcm[i] = (i / 2 % 48 < 24) ? 0.1f : -0.1f;
+    tr_audio_apply_gain(pcm, N, 2, 3.0f, &level);
+    CHECK(fabsf(pcm[N] - 0.3f) < 0.001f || fabsf(pcm[N] + 0.3f) < 0.001f);
+    /* Then loud: turned down, not cut off, once the short ramp is over. */
+    for (int k = 0; k < 3; ++k) {
+        for (int i = 0; i < N * 2; ++i) pcm[i] = (i / 2 % 48 < 24) ? 0.6f : -0.6f;
+        tr_audio_apply_gain(pcm, N, 2, 3.0f, &level);
+    }
+    for (int i = 0; i < N * 2; ++i) max = fmaxf(max, fabsf(pcm[i]));
+    CHECK(max <= 0.95f && max > 0.85f);
+    /* Quiet again: back to the asked level, step by step. */
+    for (int k = 0; k < 40; ++k) {
+        for (int i = 0; i < N * 2; ++i) pcm[i] = 0.1f;
+        tr_audio_apply_gain(pcm, N, 2, 3.0f, &level);
+        if (k == 0) CHECK(pcm[N * 2 - 1] < 0.2f);
+    }
+    CHECK(fabsf(pcm[N * 2 - 1] - 0.3f) < 0.001f);
+    /* Full-scale sound at normal level is untouched. */
+    level = 0.0f;
+    for (int i = 0; i < N * 2; ++i) pcm[i] = 1.0f;
+    tr_audio_apply_gain(pcm, N, 2, 1.0f, &level);
+    CHECK(pcm[0] == 1.0f && pcm[N * 2 - 1] == 1.0f);
 }
 
 int main(void) {
+    test_audio_gain();
     test_monitor_layout();
     test_gamepad();
     test_steamdeck();

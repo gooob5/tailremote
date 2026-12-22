@@ -322,6 +322,7 @@ void tr_host_viewer_new(void) {
     atomic_store(&g_keep_game, false);
     atomic_store(&g_exit_requested, false);
     atomic_store(&g_viewer_busy, false);
+    atomic_store(&g_close_forced, false);
 }
 /* Each launch from a viewer gets a new watch generation: an older watch (and its cancel)
  * stops as soon as a newer launch starts, so it can never touch the new game. */
@@ -403,7 +404,8 @@ static void *app_watch_thread(void *arg) {
         waiting = false;
     }
     if (atomic_exchange(&g_launch_after_quit, false)) {
-        for (int w = 0; w < 30 && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0; w++) usleep(500 * 1000);
+        /* Past the forced close (KILL_AFTER_S), so a game that ignores the request is gone too. */
+        for (int w = 0; w < 64 && watch_current(gen) && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0; w++) usleep(500 * 1000);
         fprintf(stderr, "[tailremote] steam: previous game closed, starting %s\n", appid);
         (void)tr_steam_launch_app(appid);
     }
@@ -600,7 +602,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         } else if (running[0] && strcmp(running, appid) == 0) {
             ok = true; /* already running: the watch reports it at once */
         } else if (running[0]) {
-            int k = tr_steam_signal_games_in("/proc", SIGTERM, NULL, 0);
+            int k = tr_steam_close_games();
             fprintf(stderr, "[tailremote] steam: closing %s (%d process(es)) for %s\n", running, k, appid);
             atomic_store(&g_launch_after_quit, true);
             atomic_store(&g_viewer_started, true);
@@ -660,14 +662,21 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
     } else if (strcmp(type, "steam-close-game") == 0) {
         char joined[24] = "";
-        if (atomic_load(&g_viewer_busy)) {
+        const bool force = tr_jv_bool(tr_jv_get(root, "force"), false);
+        if (atomic_load(&g_viewer_busy) && force) {
+            /* "Close it and launch mine" from the busy question: only the game goes, the
+             * viewer stays for its own launch. */
+            atomic_store(&g_viewer_busy, false);
+            int n = tr_steam_close_games();
+            fprintf(stderr, "[tailremote] steam: viewer chose to close the host's game; signalled %d process(es)\n", n);
+        } else if (atomic_load(&g_viewer_busy)) {
             fprintf(stderr, "[tailremote] steam: close ignored: the viewer never joined the host's game\n");
-        } else if (!tr_jv_bool(tr_jv_get(root, "force"), false) && !atomic_load(&g_viewer_started) &&
+        } else if (!force && !atomic_load(&g_viewer_started) &&
                    tr_steam_running_appid(joined, sizeof(joined))) {
             /* Remote Play parity: leaving a game that was only joined leaves it running. */
             fprintf(stderr, "[tailremote] steam: viewer left the joined game %s; left running\n", joined);
         } else {
-            atomic_store(&g_close_forced, tr_jv_bool(tr_jv_get(root, "force"), false));
+            atomic_store(&g_close_forced, force);
             tr_host_viewer_exit();
             if (atomic_load(&g_app_watch)) atomic_store(&g_launch_cancel, true);
             int n = tr_steam_signal_games_in("/proc", 15, NULL, 0);

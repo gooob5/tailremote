@@ -1,3 +1,4 @@
+#include "tr_audio_gain.h"
 #include "tr_audio.h"
 #include "TailOpus.h"
 
@@ -33,6 +34,7 @@ struct tr_audio {
     int64_t next_pts_us;
     bool running;
     _Atomic int gain_milli; /* 1000 = 1.0x */
+    float gain_level;       /* gain in use, after the limiter */
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
     struct pw_thread_loop *loop;
@@ -101,20 +103,15 @@ static void on_stream_process(void *userdata) {
         memcpy(audio->pcm_accum + audio->accum_frames * TR_AUDIO_CHANNELS,
                src,
                take * stride);
-        const int gm = atomic_load(&audio->gain_milli);
-        if (gm != 1000) {
-            const float g = (float)gm / 1000.0f;
-            float *p = audio->pcm_accum + audio->accum_frames * TR_AUDIO_CHANNELS;
-            for (size_t i = 0; i < take * TR_AUDIO_CHANNELS; i++) {
-                float v = p[i] * g;
-                p[i] = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
-            }
-        }
         audio->accum_frames += take;
         src += take * TR_AUDIO_CHANNELS;
         frames_left -= take;
 
         if (audio->accum_frames == TR_AUDIO_FRAME_SIZE) {
+            const int gm = atomic_load(&audio->gain_milli);
+            if (gm != 1000 || (audio->gain_level > 0.0f && audio->gain_level != 1.0f))
+                tr_audio_apply_gain(audio->pcm_accum, TR_AUDIO_FRAME_SIZE, TR_AUDIO_CHANNELS, (float)gm / 1000.0f,
+                                    &audio->gain_level);
             if (audio->opus && audio->on_opus_pkt) {
                 uint8_t pkt[TR_AUDIO_MAX_PACKET];
                 int pkt_len = tailopus_encode_float(audio->opus,

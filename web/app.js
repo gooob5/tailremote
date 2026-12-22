@@ -684,7 +684,7 @@ function startViewer() {
         return next;
       },
     send: (d) => current?.sendInput(d) ?? false,
-    exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: (force) => current?.sendInput({ type: 'steam-close-game', force: force === true }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
+    exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: (force) => current?.sendInput({ type: 'steam-close-game', force: force === true }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid, force) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp, force: force === true }) ?? false; } };
   let launchedApp = ''; let gameRunning = false; let gameState = null;
   window.addEventListener('tailremote-game-state', (e) => { gameState = e.detail; });
   // Remote Play's shader screen can be skipped.
