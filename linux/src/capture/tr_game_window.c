@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static atomic_bool g_on;
 static atomic_bool g_waiting;
@@ -29,18 +30,65 @@ static bool run(const char *cmd, char *out, size_t cap) {
     return pclose(p) == 0 && n > 0;
 }
 
-uint64_t tr_game_window_focused(uint64_t current) {
+/* `ss -xpH`: "u_str ESTAB 0 0 /run/user/1000/wayland-0 33521 * 33522 users:((...))" is the server's
+ * end; the client's has the two numbers swapped and names the program. */
+bool tr_game_window_wayland_in(const char *sockets, const char *proc_dir) {
+    enum { MAX = 512 };
+    unsigned long long clients[MAX], own = 0, peer = 0;
+    char path[256];
+    int n = 0;
+    for (const char *l = sockets; l && *l && n < MAX; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        if (sscanf(l, "%*s %*s %*s %*s %255s %llu %*s %llu", path, &own, &peer) != 3 || !peer) continue;
+        const char *name = strrchr(path, '/');
+        if (name && strncmp(name, "/wayland-", 9) == 0) clients[n++] = peer;
+    }
+    for (const char *l = sockets; n && l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        if (sscanf(l, "%*s %*s %*s %*s %255s %llu %*s %llu", path, &own, &peer) != 3) continue;
+        int i = 0;
+        while (i < n && clients[i] != own) i++;
+        if (i == n) continue;
+        const char *end = strchr(l, '\n');
+        for (const char *p = strstr(l, "pid="); p && (!end || p < end); p = strstr(p + 4, "pid=")) {
+            char num[16], game[24];
+            snprintf(num, sizeof(num), "%ld", strtol(p + 4, NULL, 10));
+            if (tr_steam_proc_gameid(proc_dir, num, game, sizeof(game))) return true;
+        }
+    }
+    return false;
+}
+
+/* Whether the game that runs draws through Wayland itself, without an X window. Only once it has been
+ * connected for a few seconds: before its window opens, the desktop would show. Looks at most twice a second. */
+static bool wayland_game(void) {
+    static struct timespec looked, since;
+    static bool found;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const long ms = (now.tv_sec - looked.tv_sec) * 1000 + (now.tv_nsec - looked.tv_nsec) / 1000000;
+    if (!looked.tv_sec || ms >= 500) {
+        enum { CAP = 2 << 20 };
+        char *all = malloc(CAP);
+        const bool was = found;
+        found = all && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0 && run("ss -xpH 2>/dev/null", all, CAP) &&
+                tr_game_window_wayland_in(all, "/proc");
+        free(all);
+        if (found && !was) since = now;
+        looked = now;
+    }
+    return found && now.tv_sec - since.tv_sec >= 4;
+}
+
+uint64_t tr_game_window_focused(void) {
     char out[1024], cmd[128];
     if (!run("xprop -root _NET_ACTIVE_WINDOW 2>/dev/null", out, sizeof(out))) return 0;
     const char *h = strstr(out, "0x");
     uint64_t id = h ? strtoull(h, NULL, 16) : 0;
-    if (!id) {
-        /* A Wayland window has focus: the game, if one runs and Steam was on screen until now. */
-        bool from_steam = !current || current == atomic_load(&g_big_picture);
-        return from_steam && tr_steam_signal_games_in("/proc", 0, NULL, 0) > 0 ? 1 : 0;
-    }
     snprintf(cmd, sizeof(cmd), "xprop -id 0x%llx WM_CLASS _NET_WM_PID WM_NAME 2>/dev/null", (unsigned long long)id);
-    if (!run(cmd, out, sizeof(out))) return 0;
+    /* A Wayland window has focus: none is named, or (GNOME 50) a bare placeholder without properties. */
+    if (!id || !run(cmd, out, sizeof(out)) ||
+        (strstr(out, "WM_CLASS:  not found") && strstr(out, "_NET_WM_PID:  not found") && strstr(out, "WM_NAME:  not found"))) {
+        return wayland_game() ? 1 : 0;
+    }
     if (strstr(out, "\"Steam Big Picture Mode\"")) {
         atomic_store(&g_big_picture, id);
         return id;

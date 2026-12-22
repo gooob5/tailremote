@@ -11,9 +11,11 @@ void tr_capture_set_game_window(bool on);
 bool tr_capture_game_window(void);
 
 /* The focused window, if it is one to stream (a game's, or Steam Big Picture):
- * its X window id, or 1 for a game drawing without XWayland. 0 otherwise.
- * current is the id being streamed. */
-uint64_t tr_game_window_focused(uint64_t current);
+ * its X window id, or 1 for a game drawing without XWayland. 0 otherwise. */
+uint64_t tr_game_window_focused(void);
+/* Whether a Steam game (told by its environment in proc_dir) is among the Wayland server's
+ * clients, from the output of `ss -xpH`. */
+bool tr_game_window_wayland_in(const char *sockets, const char *proc_dir);
 /* While Steam's launch waits on the user, its question is what to show. */
 void tr_capture_set_steam_waiting(bool on);
 bool tr_capture_steam_waiting(void);

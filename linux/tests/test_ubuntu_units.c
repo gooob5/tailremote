@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 
 #include "tr_audio_gain.h"
+#include "capture/tr_game_window.h"
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
 #include "gnome/tr_clipboard_gnome.h"
@@ -695,6 +696,40 @@ static void test_steam_close_games(void) {
     rmdir(dir);
 }
 
+static void test_wayland_game(void) {
+    char dir[] = "/tmp/tr-wayland-XXXXXX", path[128];
+    CHECK(mkdtemp(dir) != NULL);
+    const char *const pid[] = {"71", "72"}, *const env[] = {"SteamGameId=236390", "HOME=/x"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, pid[i]);
+        CHECK(mkdir(path, 0700) == 0);
+        snprintf(path, sizeof(path), "%s/%s/environ", dir, pid[i]);
+        FILE *f = fopen(path, "w");
+        CHECK(f != NULL);
+        if (f) { fputs(env[i], f); fputc(0, f); fclose(f); }
+    }
+#define GAME_X "u_str ESTAB 0 0 * 900 * 901 users:((\"aces\",pid=71,fd=9))\n" \
+               "u_str ESTAB 0 0 @/tmp/.X11-unix/X0 901 * 900 users:((\"Xwayland\",pid=5,fd=8))\n"
+#define TERMINAL "u_str ESTAB 0 0 * 501 * 500 users:((\"ptyxis\",pid=72,fd=5))\n" \
+                 "u_str ESTAB 0 0 /run/user/1000/wayland-0 500 * 501 users:((\"gnome-shell\",pid=4,fd=7))\n"
+    /* The client's line may come before or after the server's. */
+    CHECK(tr_game_window_wayland_in(GAME_X TERMINAL "u_str ESTAB 0 0 * 701 * 700 users:((\"aces\",pid=71,fd=53))\n"
+                                    "u_str ESTAB 0 0 /run/user/1000/wayland-0 700 * 701 users:((\"gnome-shell\",pid=4,fd=6))\n", dir));
+    /* An X11 game next to a Wayland terminal is not a Wayland game. */
+    CHECK(!tr_game_window_wayland_in(GAME_X TERMINAL, dir));
+    CHECK(!tr_game_window_wayland_in("", dir));
+    CHECK(!tr_game_window_wayland_in("u_str LISTEN 0 4096 /run/user/1000/wayland-0 30 * 0\n", dir));
+#undef GAME_X
+#undef TERMINAL
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "%s/%s/environ", dir, pid[i]);
+        remove(path);
+        snprintf(path, sizeof(path), "%s/%s", dir, pid[i]);
+        remove(path);
+    }
+    remove(dir);
+}
+
 static void test_audio_gain(void) {
     enum { N = 960 };
     float pcm[N * 2];
@@ -726,6 +761,7 @@ static void test_audio_gain(void) {
 
 int main(void) {
     test_audio_gain();
+    test_wayland_game();
     test_monitor_layout();
     test_gamepad();
     test_steamdeck();

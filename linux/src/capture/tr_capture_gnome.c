@@ -225,7 +225,7 @@ static void *supervisor_main(void *arg) {
                 opened = false;
                 memset(shown, 0, sizeof(shown));
             }
-            uint64_t win = tr_game_window_focused(g->window);
+            uint64_t win = tr_game_window_focused();
             if (!win && tr_capture_steam_waiting()) win = tr_game_window_steam();
             if (win && !tr_game_window_visible(win)) win = 0;
             if (win) {
