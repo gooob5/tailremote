@@ -123,25 +123,26 @@ static uint64_t mono_ms(void) {
 
 static bool spawn_detached(const char *const *argv);
 
+static pthread_mutex_t g_bigpicture_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_bigpicture_ms; /* when it was last opened; 0 once closed */
+
 bool tr_steam_launch_bigpicture(void) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static uint64_t last_ms;
     char exe[512];
     tr_steam_kind_t kind = tr_steam_detect(exe, sizeof(exe));
     const char *argv[6];
     if (tr_steam_command(kind, exe, argv) == 0) return false;
 
-    pthread_mutex_lock(&mu);
+    pthread_mutex_lock(&g_bigpicture_mu);
     uint64_t now = mono_ms();
     uint64_t gap = LAUNCH_GAP_MS;
     const char *gap_env = getenv(GAP_ENV);
     if (gap_env && gap_env[0]) gap = strtoull(gap_env, NULL, 10);
-    if (!tr_steam_gap_ok(last_ms, now, gap)) {
-        pthread_mutex_unlock(&mu);
+    if (!tr_steam_gap_ok(g_bigpicture_ms, now, gap)) {
+        pthread_mutex_unlock(&g_bigpicture_mu);
         return false;
     }
-    last_ms = now;
-    pthread_mutex_unlock(&mu);
+    g_bigpicture_ms = now;
+    pthread_mutex_unlock(&g_bigpicture_mu);
 
     return spawn_detached(argv);
 }
@@ -374,6 +375,9 @@ int tr_steam_close_session(void) {
     if (argc > 0) {
         argv[argc - 1] = "steam://close/bigpicture";
         (void)spawn_detached(argv);
+        pthread_mutex_lock(&g_bigpicture_mu);
+        g_bigpicture_ms = 0; /* a viewer that comes right back gets it again */
+        pthread_mutex_unlock(&g_bigpicture_mu);
     }
     fprintf(stderr, "[tailremote] steam: session over; asked %d game process(es) and Big Picture to close\n", n);
     return n;
