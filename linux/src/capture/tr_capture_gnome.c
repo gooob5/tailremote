@@ -197,6 +197,7 @@ static void *supervisor_main(void *arg) {
     int shown[4] = {0, 0, 0, 0};
     uint64_t drawn = 0, pending = 0;
     time_t pending_since = 0;
+    uint64_t unreadable = 0; /* a window shown without ever seeing it draw: not waited for as long again */
     pthread_mutex_lock(&g->mu);
     while (!g->stop) {
         struct timespec ts;
@@ -223,6 +224,7 @@ static void *supervisor_main(void *arg) {
             if (opened && !tr_game_window_visible(g->window)) {
                 close_stream(g); /* a splash screen or the game closed: not what was behind it */
                 opened = false;
+                drawn = pending = 0; /* back full screen, it has to draw again */
                 memset(shown, 0, sizeof(shown));
             }
             uint64_t win = tr_game_window_focused();
@@ -233,13 +235,20 @@ static void *supervisor_main(void *arg) {
                 int r[4] = {0, 0, 0, 0};
                 uint64_t surface = 0;
                 bool area = tr_game_window_rect(win, &r[0], &r[1], &r[2], &r[3], &surface);
+                /* A window that changed size (a game going full screen) has to draw again, or what lies
+                 * behind it shows. */
+                if (area && opened && surface == drawn && shown[2] > 0 && (r[2] != shown[2] || r[3] != shown[3])) {
+                    drawn = pending = 0;
+                }
                 /* Black until the window has drawn (45 s at most, in case its pixels stay unreadable). */
                 if (area && !tr_capture_steam_waiting() && surface != drawn) {
                     if (surface != pending) {
                         pending = surface;
                         pending_since = time(NULL);
                     }
-                    if (tr_game_window_painted(surface) || time(NULL) - pending_since >= 45) {
+                    const bool painted = tr_game_window_painted(surface);
+                    if (painted || time(NULL) - pending_since >= (surface == unreadable ? 5 : 45)) {
+                        unreadable = painted ? 0 : surface;
                         drawn = surface;
                     } else {
                         if (opened) {
