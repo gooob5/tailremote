@@ -1,3 +1,4 @@
+#include "capture/tr_game_window.h"
 #include "host/tr_mic.h"
 #include "host/tr_steam.h"
 #include "host/tr_clipwatch.h"
@@ -522,6 +523,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
 
     tr_steam_fps_cap(0); /* a host that died mid-stream must not leave games capped */
     tr_mic_close();
+    tr_game_banners_restore(); /* left off by a host that died mid-stream */
     if (cfg->web_dir && cfg->web_dir[0]) {
         snprintf(host->web_dir, sizeof(host->web_dir), "%s", cfg->web_dir);
     } else {

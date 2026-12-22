@@ -32,3 +32,14 @@ bool tr_game_window_painted(uint64_t surface);
 void tr_game_window_refocus(uint64_t window);
 /* The newest window of a game, focused or not; 0 if none. */
 uint64_t tr_game_window_find(void);
+
+/* Set once the game itself is on screen (not Steam, not a splash screen): until then the viewer
+ * keeps its launching screen. */
+void tr_capture_set_game_drawn(bool on);
+bool tr_capture_game_drawn(void);
+/* A game's own window, or a Wayland game: not Steam's and not a splash screen. */
+bool tr_game_window_real(uint64_t window);
+/* No notification banners over the game: off while a game streams, the owner's setting back after.
+ * A marker file keeps that setting across a host that dies mid-stream. */
+void tr_game_banners_off(void);
+void tr_game_banners_restore(void);

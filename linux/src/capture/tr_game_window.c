@@ -11,10 +11,13 @@
 
 static atomic_bool g_on;
 static atomic_bool g_waiting;
+static atomic_bool g_drawn;
 static atomic_ullong g_big_picture; /* Big Picture's window, once seen */
 
 void tr_capture_set_game_window(bool on) { atomic_store(&g_on, on); }
 bool tr_capture_game_window(void) { return atomic_load(&g_on); }
+void tr_capture_set_game_drawn(bool on) { atomic_store(&g_drawn, on); }
+bool tr_capture_game_drawn(void) { return atomic_load(&g_drawn); }
 void tr_capture_set_steam_waiting(bool on) { atomic_store(&g_waiting, on); }
 bool tr_capture_steam_waiting(void) { return atomic_load(&g_waiting); }
 
@@ -145,6 +148,53 @@ bool tr_game_window_visible(uint64_t window) {
     if (window <= 1) return true;
     snprintf(cmd, sizeof(cmd), "xwininfo -id 0x%llx 2>/dev/null", (unsigned long long)window);
     return run(cmd, out, sizeof(out)) && strstr(out, "IsViewable");
+}
+
+bool tr_game_window_real(uint64_t window) {
+    char out[1024], cmd[160];
+    if (window <= 1) return true;
+    snprintf(cmd, sizeof(cmd), "xprop -id 0x%llx WM_CLASS _NET_WM_STATE _MOTIF_WM_HINTS 2>/dev/null",
+             (unsigned long long)window);
+    if (!run(cmd, out, sizeof(out))) return false;
+    if (strstr(out, "\"steam\"") || strstr(out, "steamwebhelper")) return false; /* Steam and Big Picture */
+    if (strstr(out, "_NET_WM_STATE_FULLSCREEN")) return true;
+    /* A splash screen is a window that offers neither resizing nor minimizing. */
+    const char *m = strstr(out, "_MOTIF_WM_HINTS(_MOTIF_WM_HINTS) = ");
+    if (!m) return true;
+    char *end = NULL;
+    const unsigned long flags = strtoul(strchr(m, '=') + 1, &end, 16);
+    if (!(flags & 1) || !end || *end != ',') return true;
+    const unsigned long functions = strtoul(end + 1, NULL, 16);
+    return (functions & (1 | 2 | 8)) != 0; /* all, resize, minimize */
+}
+
+static bool banners_marker(char *path, size_t cap) {
+    const char *home = getenv("HOME");
+    return home && snprintf(path, cap, "%s/.config/tailremote/banners-off", home) < (int)cap;
+}
+
+void tr_game_banners_off(void) {
+    char path[512], was[32];
+    if (!banners_marker(path, sizeof(path))) return;
+    FILE *f = fopen(path, "r");
+    if (f) { fclose(f); return; } /* already off */
+    if (!run("gsettings get org.gnome.desktop.notifications show-banners 2>/dev/null", was, sizeof(was))) return;
+    f = fopen(path, "w");
+    if (!f) return;
+    fputs(was, f);
+    fclose(f);
+    if (system("gsettings set org.gnome.desktop.notifications show-banners false") != 0) remove(path);
+}
+
+void tr_game_banners_restore(void) {
+    char path[512], was[32] = "";
+    if (!banners_marker(path, sizeof(path))) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    const bool on = fgets(was, sizeof(was), f) && strncmp(was, "true", 4) == 0;
+    fclose(f);
+    if (on && system("gsettings set org.gnome.desktop.notifications show-banners true") != 0) return;
+    remove(path);
 }
 
 /* The start of XWindowAttributes, as far as map_state; the rest is padding. */

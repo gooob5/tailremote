@@ -211,6 +211,7 @@ static void *supervisor_main(void *arg) {
         pthread_mutex_unlock(&g->mu);
 
         bool want_reopen = atomic_exchange(&g->reopen, false);
+        if (!g->is_virtual && tr_capture_game_window()) tr_game_banners_off();
         if (!g->is_virtual && tr_capture_game_window()) {
             /* Only the window of Steam's question, the game or Big Picture; black otherwise, so the
              * desktop never shows. The area follows the window when it moves or changes size. */
@@ -271,6 +272,9 @@ static void *supervisor_main(void *arg) {
                     memset(shown, 0, sizeof(shown));
                 }
             }
+            if (opened && win && !tr_capture_game_drawn() && !tr_capture_steam_waiting() && tr_game_window_real(win)) {
+                tr_capture_set_game_drawn(true);
+            }
             if (opened && g->video) {
                 int w = 0, h = 0;
                 tr_pw_video_get_size(g->video, &w, &h);
@@ -304,6 +308,7 @@ static void *supervisor_main(void *arg) {
     pthread_mutex_unlock(&g->mu);
     if (g->is_virtual) tr_mutter_virtual_set_sink(g->display_id, NULL, NULL);
     close_stream(g);
+    tr_game_banners_restore();
     return NULL;
 }
 

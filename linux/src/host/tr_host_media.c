@@ -388,7 +388,8 @@ static void *app_watch_thread(void *arg) {
     int st = app_install_state(appid, &done, &total), last = -2, idle = 0;
     char cid[24];
     if (is_native_app(appid) || tr_steam_client_appid(appid, cid, sizeof(cid))) st = 1; /* no Steam install record: it's ready */
-    bool waiting = st != 1, seen = false;
+    bool waiting = st != 1, seen = false, reported = false;
+    tr_capture_set_game_drawn(false);
     int gone = 0, cancel_ticks = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
@@ -471,10 +472,15 @@ static void *app_watch_thread(void *arg) {
         if (n > 0) {
             if (!seen) {
                 started_at = time(NULL);
-                watch_send(host, "{\"type\":\"game-started\"}");
                 fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n");
             }
             seen = true;
+            /* The viewer keeps its launching screen until the game itself has drawn (90 s at most). */
+            if (!reported && (!tr_capture_game_window() || tr_capture_game_drawn() || time(NULL) - started_at >= 90)) {
+                reported = true;
+                watch_send(host, "{\"type\":\"game-started\"}");
+                fprintf(stderr, "[tailremote] steam: the game is on screen\n");
+            }
             tr_capture_set_steam_waiting(false);
             gone = 0;
         } else if (!seen && i >= 90) {
