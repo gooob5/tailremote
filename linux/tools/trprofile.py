@@ -12,7 +12,7 @@
 Only single settings are changed, never whole files: some games keep progress in the same file. What is changed in
 the game while streaming is kept for the next stream (~/.config/tailremote/profiles/APPID.json), except size, window
 and frame rate. Games: profiles.json. Copies of every file before each change: ~/.local/state/tailremote/profiles/."""
-import base64, fcntl, glob, gzip, json, os, re, shutil, struct, sys, time
+import base64, fcntl, glob, gzip, hashlib, json, os, re, shutil, struct, subprocess, sys, time
 
 CONF = os.path.expanduser("~/.config/tailremote")
 STATE = os.path.expanduser("~/.local/state/tailremote/profiles")
@@ -215,6 +215,27 @@ class GeoDash(Pairs):
         return bytes(b ^ 11 for b in z)
 
 
+class Es3(Pairs):
+    """Easy Save 3, encrypted (Lethal Company). key: Name. Only the value changes; the file stays the same length or so."""
+    pat = r'("%s"\s*:\s*\{[^{}]*?"value"\s*:\s*)(-?[\d.]+|"[^"]*"|true|false)'
+    allkeys = r'"(\w+)"\s*:\s*\{[^{}]*?"value"\s*:\s*(?:-?[\d.]+|"[^"]*"|true|false)'
+    word = b"lcslime14a5"
+
+    def aes(self, way, iv, b):
+        k = hashlib.pbkdf2_hmac("sha1", self.word, iv, 100, 16)
+        p = subprocess.run(["openssl", "enc", way, "-aes-128-cbc", "-K", k.hex(), "-iv", iv.hex()], input=b, capture_output=True)
+        if p.returncode:
+            raise ValueError("not readable with the known key")
+        return p.stdout
+
+    def __init__(self, raw):
+        self.iv = raw[:16]
+        super().__init__(self.aes("-d", self.iv, raw[16:]))
+
+    def data(self):
+        return self.iv + self.aes("-e", self.iv, super().data())
+
+
 class Godot:
     """A Godot store_var file: yes/no values by name."""
     def __init__(self, raw):
@@ -242,7 +263,7 @@ class Godot:
         return bytes(self.b)
 
 
-FMT = {"ini": Ini, "reg": Reg, "blk": Blk, "json": Pairs, "entries": Entries, "roblox": Roblox, "geodash": GeoDash, "godot": Godot}
+FMT = {"ini": Ini, "reg": Reg, "blk": Blk, "json": Pairs, "entries": Entries, "roblox": Roblox, "es3": Es3, "geodash": GeoDash, "godot": Godot}
 
 
 # ---- games

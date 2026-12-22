@@ -29,6 +29,9 @@ class Formats(unittest.TestCase):
         self.check("roblox", b'<int name="FramerateCap">200</int>', "FramerateCap", "60")
         self.check("geodash", GD, "fps", "120")
         self.check("godot", GOD, "win_x", "true")
+        plain = b'{"ScreenMode" : {"__type" : "int","value" : 1},"Name" : {"__type" : "string","value" : "a b"}}'
+        d = T.Es3.__new__(T.Es3)
+        self.check("es3", bytes(range(16)) + d.aes("-e", bytes(range(16)), plain), "ScreenMode", "3")
 
     def test_added_line_goes_away(self):
         for fmt, raw, key in (("ini", INI, "A|New"), ("reg", REG, "Software\\\\M\\\\G|New"), ("blk", BLK, "video.new:b")):

@@ -16,6 +16,7 @@
 #include "tr_desktop.h"
 #include "tr_proc.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -69,6 +70,7 @@ typedef struct {
 
     uint64_t window; /* supervisor thread only: the game window streamed, 0 = a monitor */
     uint64_t area_window; /* the window the area stream shows */
+    char     cut_from[64]; /* supervisor thread only: the monitor the window is cut out of, "" = an area stream */
     tr_pw_video_t       *video;  /* guarded by mu for settle */
 } gcap_t;
 
@@ -143,12 +145,38 @@ static void area_frame(const tr_frame_t *f, void *ud) {
     if (g->on_frame && tr_game_window_mapped(g->area_window)) g->on_frame(f, g->userdata);
 }
 
+/* The monitor that shows all of this area, unscaled; its pixels are then the stream's. */
+static bool monitor_of(int x, int y, int w, int h, tr_display_t *out) {
+    tr_display_t d[16];
+    int n = tr_mutter_list_displays(d, 16);
+    for (int i = 0; i < n; i++) {
+        if (!d[i].headless && fabsf(d[i].scale - 1.0f) < 0.001f && x >= d[i].x && y >= d[i].y &&
+            x + w <= d[i].x + d[i].width && y + h <= d[i].y + d[i].height) {
+            *out = d[i];
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Record the part of the screen the window covers: the window alone, without Mutter's RecordWindow,
- * which crashes GNOME Shell on games. The previous stream stays until the new one is up. */
+ * which crashes GNOME Shell on games. Cut out of its monitor's stream where possible: Mutter limits an
+ * area stream to 60 pictures a second, and on a 180 Hz screen every other one then misses its refresh
+ * (50 a second from a 60 fps game). The previous stream stays until the new one is up. */
 static bool open_area(gcap_t *g, int x, int y, int w, int h) {
     int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
-    tr_mutter_session_t *s = tr_mutter_session_open_area(x, y, w, h, mode);
+    tr_display_t mon;
+    const bool cut = monitor_of(x, y, w, h, &mon);
+    if (cut && g->sess && g->video && !strcmp(g->cut_from, mon.id) && g->area_window == g->window) {
+        tr_pw_video_set_crop(g->video, x - mon.x, y - mon.y, w, h); /* it only moved or changed size */
+        tr_mutter_session_set_origin(g->sess, x - mon.x, y - mon.y);
+        fprintf(stderr, "[tailremote] capture: streaming window 0x%llx, %dx%d at %d,%d\n",
+                (unsigned long long)g->window, w, h, x, y);
+        return true;
+    }
+    tr_mutter_session_t *s = cut ? tr_mutter_session_open(mon.id, mode) : tr_mutter_session_open_area(x, y, w, h, mode);
     if (!s) return false;
+    if (cut) tr_mutter_session_set_origin(s, x - mon.x, y - mon.y);
     tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps,
                               .constant_rate = true };
     tr_pw_video_t *v = tr_pw_video_create(&cfg);
@@ -156,7 +184,9 @@ static bool open_area(gcap_t *g, int x, int y, int w, int h) {
         tr_mutter_session_unref(s);
         return false;
     }
+    if (cut) tr_pw_video_set_crop(v, x - mon.x, y - mon.y, w, h);
     close_stream(g);
+    snprintf(g->cut_from, sizeof(g->cut_from), "%s", cut ? mon.id : "");
     g->sess = s;
     g->area_window = g->window;
     tr_mutter_registry_put(g->display_id[0] ? g->display_id : g->connector, s);
@@ -164,8 +194,8 @@ static bool open_area(gcap_t *g, int x, int y, int w, int h) {
     pthread_mutex_lock(&g->mu);
     g->video = v;
     pthread_mutex_unlock(&g->mu);
-    fprintf(stderr, "[tailremote] capture: streaming window 0x%llx, %dx%d at %d,%d\n",
-            (unsigned long long)g->window, w, h, x, y);
+    fprintf(stderr, "[tailremote] capture: streaming window 0x%llx, %dx%d at %d,%d%s%s\n",
+            (unsigned long long)g->window, w, h, x, y, cut ? " of " : "", cut ? mon.id : "");
     return true;
 }
 
@@ -198,6 +228,8 @@ static void *supervisor_main(void *arg) {
     int shown[4] = {0, 0, 0, 0};
     uint64_t drawn = 0, pending = 0;
     time_t pending_since = 0;
+    uint64_t moved_win = 0;
+    int moves = 0;
     uint64_t unreadable = 0; /* a window shown without ever seeing it draw: not waited for as long again */
     pthread_mutex_lock(&g->mu);
     while (!g->stop) {
@@ -236,6 +268,19 @@ static void *supervisor_main(void *arg) {
                 int r[4] = {0, 0, 0, 0};
                 uint64_t surface = 0;
                 bool area = tr_game_window_rect(win, &r[0], &r[1], &r[2], &r[3], &surface);
+                /* GNOME puts urgent notifications at the top of the screen even with banners off, and they stay:
+                 * a small game window goes below them. Not for ever, should the game insist on its place. */
+                tr_display_t mon;
+                if (win != moved_win) {
+                    moved_win = win;
+                    moves = 0;
+                }
+                if (area && moves < 3 && !tr_capture_steam_waiting() && tr_game_window_real(win) &&
+                    monitor_of(r[0], r[1], r[2], r[3], &mon) && r[1] - mon.y < 160 && (mon.height - r[3]) / 2 >= 160) {
+                    tr_game_window_move_y(win, mon.y + (mon.height - r[3]) / 2 - r[1]);
+                    moves++;
+                    fprintf(stderr, "[tailremote] capture: moved the game window down, clear of notifications\n");
+                }
                 /* A window that changed size (a game going full screen) has to draw again, or what lies
                  * behind it shows. */
                 if (area && opened && surface == drawn && shown[2] > 0 && (r[2] != shown[2] || r[3] != shown[3])) {

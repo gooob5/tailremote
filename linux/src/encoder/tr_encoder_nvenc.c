@@ -1,3 +1,4 @@
+#include "encoder/tr_scale.h"
 #include "tr_encoder_nvenc_internal.h"
 static double mono_ms(void) {
     struct timespec ts;
@@ -314,50 +315,6 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     return enc;
 }
 
-static void scale_rgb32_bilinear(const uint8_t *src, uint32_t src_stride,
-                                 uint32_t src_w, uint32_t src_h,
-                                 uint8_t *dst, uint32_t dst_w, uint32_t dst_h) {
-    for (uint32_t dy = 0; dy < dst_h; ++dy) {
-        int64_t num_y = (2LL * (int64_t)dy + 1) * (int64_t)src_h - (int64_t)dst_h;
-        if (num_y < 0) num_y = 0;
-        int64_t max_y = 2LL * (int64_t)(src_h - 1U) * (int64_t)dst_h;
-        if (num_y > max_y) num_y = max_y;
-        int64_t pos_y = (num_y << 8) / (2LL * (int64_t)dst_h);
-        uint32_t y0 = (uint32_t)(pos_y >> 8);
-        uint32_t y1 = (y0 + 1U < src_h) ? (y0 + 1U) : (src_h - 1U);
-        int wy = (int)(pos_y & 0xFF);
-        int inv_wy = 256 - wy;
-
-        const uint8_t *row0 = src + (size_t)y0 * src_stride;
-        const uint8_t *row1 = src + (size_t)y1 * src_stride;
-        uint8_t *out_row = dst + (size_t)dy * (size_t)dst_w * 4U;
-
-        for (uint32_t dx = 0; dx < dst_w; ++dx) {
-            int64_t num_x = (2LL * (int64_t)dx + 1) * (int64_t)src_w - (int64_t)dst_w;
-            if (num_x < 0) num_x = 0;
-            int64_t max_x = 2LL * (int64_t)(src_w - 1U) * (int64_t)dst_w;
-            if (num_x > max_x) num_x = max_x;
-            int64_t pos_x = (num_x << 8) / (2LL * (int64_t)dst_w);
-            uint32_t x0 = (uint32_t)(pos_x >> 8);
-            uint32_t x1 = (x0 + 1U < src_w) ? (x0 + 1U) : (src_w - 1U);
-            int wx = (int)(pos_x & 0xFF);
-            int inv_wx = 256 - wx;
-
-            const uint8_t *p00 = row0 + (size_t)x0 * 4U;
-            const uint8_t *p01 = row0 + (size_t)x1 * 4U;
-            const uint8_t *p10 = row1 + (size_t)x0 * 4U;
-            const uint8_t *p11 = row1 + (size_t)x1 * 4U;
-            uint8_t *out = out_row + (size_t)dx * 4U;
-            for (int c = 0; c < 3; ++c) {
-                int top = p00[c] * inv_wx + p01[c] * wx;
-                int bot = p10[c] * inv_wx + p11[c] * wx;
-                out[c] = (uint8_t)((top * inv_wy + bot * wy + 32768) >> 16);
-            }
-            out[3] = 255;
-        }
-    }
-}
-
 int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     tr_nvenc_ctx_t *enc = (tr_nvenc_ctx_t *)ctx_ptr;
     if (!enc || !frame || frame->is_dmabuf || !frame->shm_data ||
@@ -400,7 +357,7 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
             enc->scale_buf = buf;
             enc->scale_buf_size = need;
         }
-        scale_rgb32_bilinear(frame->shm_data, (uint32_t)upload_pitch,
+        tr_scale_rgb32(frame->shm_data, (uint32_t)upload_pitch,
                              frame->width, frame->height,
                              enc->scale_buf, enc->width, enc->height);
         upload_ptr = enc->scale_buf;

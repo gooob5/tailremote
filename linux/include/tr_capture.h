@@ -34,6 +34,7 @@ typedef struct {
     int64_t pts_us;         /* monotonic microseconds */
     bool is_dmabuf;
     bool is_settle;         /* true for post-stop static refinement frames */
+    bool is_repeat;         /* the last picture again: nothing new came in time */
     bool y_invert;
 } tr_frame_t;
 

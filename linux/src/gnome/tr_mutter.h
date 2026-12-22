@@ -48,6 +48,8 @@ tr_mutter_session_t *tr_mutter_session_open(const char *connector, int cursor_mo
 /* Like tr_mutter_session_open, for the window that has focus right now. */
 tr_mutter_session_t *tr_mutter_session_open_area(int x, int y, int w, int h, int cursor_mode);
 void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h);
+/* The viewer sees only the part of the stream that starts here: pointer positions count from it. */
+void tr_mutter_session_set_origin(tr_mutter_session_t *s, int x, int y);
 
 /* RemoteDesktop session without a screen cast: keyboard / clipboard only. */
 tr_mutter_session_t *tr_mutter_session_open_input_only(void);

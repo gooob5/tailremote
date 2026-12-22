@@ -22,17 +22,17 @@
       "/Script/Subnautica2.SN2SettingsLocal|FrameRateLimit": "60.000000",
       "/Script/Subnautica2.SN2SettingsLocal|bUseVSync": "False",
       "/Script/Subnautica2.SN2SettingsLocal|bUseDynamicResolution": "False",
-      "ScalabilityGroups|sg.ViewDistanceQuality": "3",
-      "ScalabilityGroups|sg.AntiAliasingQuality": "3",
-      "ScalabilityGroups|sg.ShadowQuality": "3",
-      "ScalabilityGroups|sg.GlobalIlluminationQuality": "3",
-      "ScalabilityGroups|sg.ReflectionQuality": "3",
-      "ScalabilityGroups|sg.PostProcessQuality": "3",
+      "ScalabilityGroups|sg.ViewDistanceQuality": "2",
+      "ScalabilityGroups|sg.AntiAliasingQuality": "2",
+      "ScalabilityGroups|sg.ShadowQuality": "2",
+      "ScalabilityGroups|sg.GlobalIlluminationQuality": "2",
+      "ScalabilityGroups|sg.ReflectionQuality": "2",
+      "ScalabilityGroups|sg.PostProcessQuality": "2",
       "ScalabilityGroups|sg.TextureQuality": "3",
-      "ScalabilityGroups|sg.EffectsQuality": "3",
-      "ScalabilityGroups|sg.FoliageQuality": "3",
-      "ScalabilityGroups|sg.ShadingQuality": "3",
-      "ScalabilityGroups|sg.LandscapeQuality": "3",
+      "ScalabilityGroups|sg.EffectsQuality": "2",
+      "ScalabilityGroups|sg.FoliageQuality": "2",
+      "ScalabilityGroups|sg.ShadingQuality": "2",
+      "ScalabilityGroups|sg.LandscapeQuality": "2",
       "/Script/Subnautica2.SN2SettingsLocal|UpscalingMethod": "U_DLSS",
       "/Script/Subnautica2.SN2SettingsLocal|DLSSQualityMode": "2",
       "/Script/Subnautica2.SN2SettingsLocal|ResolutionScaleDLSS": "1.000000"
@@ -123,6 +123,16 @@
       "Software\\\\ZeekerssRBLX\\\\Lethal Company|Screenmanager Resolution Width_h182942802",
       "Software\\\\ZeekerssRBLX\\\\Lethal Company|Screenmanager Resolution Height_h2627697771"
      ]
+    },
+    {
+     "path": "{user}/AppData/LocalLow/ZeekerssRBLX/Lethal Company/LCGeneralSaveData",
+     "fmt": "es3",
+     "set": {
+      "ScreenMode": "3"
+     },
+     "fixed": [
+      "ScreenMode"
+     ]
     }
    ]
   },
@@ -147,25 +157,6 @@
       "Software\\\\semiwork\\\\REPO|Screenmanager Resolution Width_h182942802",
       "Software\\\\semiwork\\\\REPO|Screenmanager Resolution Height_h2627697771"
      ]
-    },
-    {
-     "path": "{user}/AppData/LocalLow/semiwork/Repo/SettingsData.es3",
-     "fmt": "json",
-     "set": {
-      "Vsync": "0",
-      "MaxFPS": "60",
-      "WindowMode": "1",
-      "Resolution": "0",
-      "ShadowQuality": "3",
-      "ShadowDistance": "4",
-      "LightDistance": "4"
-     },
-     "fixed": [
-      "Vsync",
-      "MaxFPS",
-      "WindowMode",
-      "Resolution"
-     ]
     }
    ]
   },
@@ -189,26 +180,6 @@
       "Software\\\\TENSTACK\\\\Gamble With Your Friends|Screenmanager Resolution Use Native_h1405027254",
       "Software\\\\TENSTACK\\\\Gamble With Your Friends|Screenmanager Resolution Width_h182942802",
       "Software\\\\TENSTACK\\\\Gamble With Your Friends|Screenmanager Resolution Height_h2627697771"
-     ]
-    },
-    {
-     "path": "{user}/AppData/LocalLow/TENSTACK/Gamble With Your Friends/settings.json",
-     "fmt": "entries",
-     "all": true,
-     "set": {
-      "display.stringValue": "\"Windowed\"",
-      "aspectRatio.stringValue": "\"16:10\"",
-      "resolution.stringValue": "\"1280x800\"",
-      "vsync.boolValue": "false",
-      "maxframerate.stringValue": "\"60\"",
-      "anisotropicfiltering.stringValue": "\"16x\""
-     },
-     "fixed": [
-      "display.stringValue",
-      "aspectRatio.stringValue",
-      "resolution.stringValue",
-      "vsync.boolValue",
-      "maxframerate.stringValue"
      ]
     }
    ]
@@ -344,26 +315,6 @@
      },
      "fixed": [
       "FramerateCap"
-     ]
-    }
-   ]
-  },
-  "322170": {
-   "name": "Geometry Dash",
-   "ids": [
-    "322170"
-   ],
-   "files": [
-    {
-     "path": "{pfx}/user.reg",
-     "fmt": "reg",
-     "set": {
-      "Software\\\\Wine\\\\Explorer|Desktop": "\"TailRemote\"",
-      "Software\\\\Wine\\\\Explorer\\\\Desktops|TailRemote": "\"1280x800\""
-     },
-     "fixed": [
-      "Software\\\\Wine\\\\Explorer|Desktop",
-      "Software\\\\Wine\\\\Explorer\\\\Desktops|TailRemote"
      ]
     }
    ]

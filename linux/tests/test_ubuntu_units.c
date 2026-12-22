@@ -10,12 +10,14 @@
 #include <sys/wait.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
 #include "tr_audio_gain.h"
 #include "capture/tr_game_window.h"
 #include "capture/tr_pace.h"
+#include "encoder/tr_scale.h"
 #include "host/tr_rec.h"
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
@@ -866,7 +868,79 @@ static void test_pace(void) {
     CHECK(n >= 1190 && n <= 1201 && rep == n - 1);
 }
 
+/* The plain way to do it, which tr_scale_rgb32 has to match exactly. */
+static void scale_plain(const uint8_t *src, uint32_t src_stride,
+                                 uint32_t src_w, uint32_t src_h,
+                                 uint8_t *dst, uint32_t dst_w, uint32_t dst_h) {
+    for (uint32_t dy = 0; dy < dst_h; ++dy) {
+        int64_t num_y = (2LL * (int64_t)dy + 1) * (int64_t)src_h - (int64_t)dst_h;
+        if (num_y < 0) num_y = 0;
+        int64_t max_y = 2LL * (int64_t)(src_h - 1U) * (int64_t)dst_h;
+        if (num_y > max_y) num_y = max_y;
+        int64_t pos_y = (num_y << 8) / (2LL * (int64_t)dst_h);
+        uint32_t y0 = (uint32_t)(pos_y >> 8);
+        uint32_t y1 = (y0 + 1U < src_h) ? (y0 + 1U) : (src_h - 1U);
+        int wy = (int)(pos_y & 0xFF);
+        int inv_wy = 256 - wy;
+
+        const uint8_t *row0 = src + (size_t)y0 * src_stride;
+        const uint8_t *row1 = src + (size_t)y1 * src_stride;
+        uint8_t *out_row = dst + (size_t)dy * (size_t)dst_w * 4U;
+
+        for (uint32_t dx = 0; dx < dst_w; ++dx) {
+            int64_t num_x = (2LL * (int64_t)dx + 1) * (int64_t)src_w - (int64_t)dst_w;
+            if (num_x < 0) num_x = 0;
+            int64_t max_x = 2LL * (int64_t)(src_w - 1U) * (int64_t)dst_w;
+            if (num_x > max_x) num_x = max_x;
+            int64_t pos_x = (num_x << 8) / (2LL * (int64_t)dst_w);
+            uint32_t x0 = (uint32_t)(pos_x >> 8);
+            uint32_t x1 = (x0 + 1U < src_w) ? (x0 + 1U) : (src_w - 1U);
+            int wx = (int)(pos_x & 0xFF);
+            int inv_wx = 256 - wx;
+
+            const uint8_t *p00 = row0 + (size_t)x0 * 4U;
+            const uint8_t *p01 = row0 + (size_t)x1 * 4U;
+            const uint8_t *p10 = row1 + (size_t)x0 * 4U;
+            const uint8_t *p11 = row1 + (size_t)x1 * 4U;
+            uint8_t *out = out_row + (size_t)dx * 4U;
+            for (int c = 0; c < 3; ++c) {
+                int top = p00[c] * inv_wx + p01[c] * wx;
+                int bot = p10[c] * inv_wx + p11[c] * wx;
+                out[c] = (uint8_t)((top * inv_wy + bot * wy + 32768) >> 16);
+            }
+            out[3] = 255;
+        }
+    }
+}
+
+static double scale_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static void test_scale(void) {
+    static const uint32_t sizes[][4] = {{2560, 1440, 1280, 720}, {1920, 1200, 1280, 800}, {642, 362, 1280, 800}, {101, 67, 50, 33}, {2, 2, 7, 5}};
+    for (size_t k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+        const uint32_t *z = sizes[k];
+        const uint32_t stride = z[0] * 4 + 64;
+        uint8_t *src = malloc((size_t)stride * z[1]), *a = calloc(z[2] * z[3], 4), *b = calloc(z[2] * z[3], 4);
+        uint32_t r = 1;
+        for (size_t i = 0; i < (size_t)stride * z[1]; i++) src[i] = (uint8_t)((r = r * 1103515245u + 12345u) >> 16);
+        const double t0 = scale_ms();
+        scale_plain(src, stride, z[0], z[1], a, z[2], z[3]);
+        const double t1 = scale_ms();
+        tr_scale_rgb32(src, stride, z[0], z[1], b, z[2], z[3]);
+        printf("scale %ux%u: %.1f ms, was %.1f\n", z[0], z[1], scale_ms() - t1, t1 - t0);
+        CHECK(memcmp(a, b, (size_t)z[2] * z[3] * 4) == 0);
+        free(src);
+        free(a);
+        free(b);
+    }
+}
+
 int main(void) {
+    test_scale();
     test_pace();
     test_rec();
     test_audio_gain();

@@ -33,6 +33,9 @@ tr_pw_video_t *tr_pw_video_create(const tr_pw_video_cfg_t *cfg);
 /* Swap the frame sink. Pass NULL to detach. Thread-safe. */
 void tr_pw_video_set_sink(tr_pw_video_t *v, tr_frame_cb cb, void *userdata);
 
+/* Pass on only this part of the stream (w 0: all of it); may change at any time. */
+void tr_pw_video_set_crop(tr_pw_video_t *v, int x, int y, int w, int h);
+
 /* Re-emit the last frame (flagged is_settle) to the current sink, if any. */
 void tr_pw_video_request_settle(tr_pw_video_t *v);
 

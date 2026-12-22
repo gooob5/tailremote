@@ -20,7 +20,7 @@ bool tr_rec_enabled(void);
 bool tr_rec_dir(char *out, size_t cap);
 
 void tr_rec_video(const void *owner, const uint8_t *data, size_t len, bool key, bool hevc, uint32_t w, uint32_t h,
-                  double encode_ms);
+                  double encode_ms, bool repeat);
 void tr_rec_audio(const void *owner, const uint8_t *data, size_t len);
 void tr_rec_pad(const void *owner, const uint8_t report[64]);
 /* json: the members of an object, without its braces. owner NULL: whatever is being recorded. */

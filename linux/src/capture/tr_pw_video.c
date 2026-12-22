@@ -92,6 +92,8 @@ struct tr_pw_video {
     pthread_t       worker;
     bool            worker_started;
 
+    int             cut_x, cut_y, cut_w, cut_h; /* guarded by mb_mu: tr_pw_video_set_crop */
+
     /* Sink, guarded so detach waits for an in-flight callback. */
     pthread_mutex_t sink_mu;
     tr_frame_cb     sink;
@@ -131,6 +133,7 @@ static void deliver(tr_pw_video_t *v, const frame_slot_t *s, bool settle, bool r
         f.pts_us     = settle || repeat ? mono_us() : s->pts_us;
         f.is_dmabuf  = false;
         f.is_settle  = settle;
+        f.is_repeat  = repeat;
         f.y_invert   = false;
         v->sink(&f, v->sink_ud);
     }
@@ -238,8 +241,41 @@ static void on_process(void *userdata) {
     }
 
     pthread_mutex_lock(&v->mb_mu);
-    if (slot_reserve(&v->pending, (size_t)stride * hgt)) {
+    if (v->cut_w > 0) {
+        if ((uint32_t)(v->cut_x + v->cut_w) > w || (uint32_t)(v->cut_y + v->cut_h) > hgt) {
+            pthread_mutex_unlock(&v->mb_mu);
+            goto done; /* the screen's mode changed under the window */
+        }
+        skip += (size_t)v->cut_y * (size_t)stride + (size_t)v->cut_x * 4;
+        w = (uint32_t)v->cut_w & ~1u;
+        hgt = (uint32_t)v->cut_h & ~1u;
+        atomic_store(&v->neg_w, (int)w);
+        atomic_store(&v->neg_h, (int)hgt);
+        /* Something else on the screen changed: not a new picture. */
+        const uint8_t *src = (const uint8_t *)d->data + d->chunk->offset + skip;
+        const frame_slot_t *last = v->has_new ? &v->pending : &v->current;
+        if (last->valid && last->width == w && last->height == hgt && last->stride == w * 4) {
+            uint32_t y = 0;
+            while (y < hgt && memcmp(last->data + (size_t)y * w * 4, src + (size_t)y * (size_t)stride, w * 4) == 0) y++;
+            if (y == hgt) {
+                pthread_mutex_unlock(&v->mb_mu);
+                goto done;
+            }
+        }
+        if (slot_reserve(&v->pending, (size_t)w * 4 * hgt)) {
+            for (uint32_t y = 0; y < hgt; y++) memcpy(v->pending.data + (size_t)y * w * 4, src + (size_t)y * (size_t)stride, w * 4);
+            stride = (int32_t)(w * 4);
+        } else {
+            pthread_mutex_unlock(&v->mb_mu);
+            goto done;
+        }
+    } else if (slot_reserve(&v->pending, (size_t)stride * hgt)) {
         memcpy(v->pending.data, (const uint8_t *)d->data + d->chunk->offset + skip, need);
+    } else {
+        pthread_mutex_unlock(&v->mb_mu);
+        goto done;
+    }
+    {
         v->pending.width      = w;
         v->pending.height     = hgt;
         v->pending.stride     = (uint32_t)stride;
@@ -420,6 +456,9 @@ tr_pw_video_t *tr_pw_video_create(const tr_pw_video_cfg_t *cfg) {
     uint8_t pbuf[1024];
     struct spa_pod_builder bld = SPA_POD_BUILDER_INIT(pbuf, sizeof(pbuf));
     int fps = cfg->target_fps > 0 ? cfg->target_fps : 60;
+    /* Mutter holds a picture back to the screen's next refresh when it comes a little under 1/fps after the
+     * last one, so a 60 fps game on a faster screen would lose a quarter of them. The worker keeps the rate. */
+    if (cfg->constant_rate) fps *= 2;
     struct spa_rectangle def_size = SPA_RECTANGLE(1920, 1080);
     struct spa_rectangle min_size = SPA_RECTANGLE(1, 1);
     struct spa_rectangle max_size = SPA_RECTANGLE(8192, 8192);
@@ -464,6 +503,16 @@ void tr_pw_video_set_sink(tr_pw_video_t *v, tr_frame_cb cb, void *userdata) {
     v->sink    = cb;
     v->sink_ud = userdata;
     pthread_mutex_unlock(&v->sink_mu);
+}
+
+void tr_pw_video_set_crop(tr_pw_video_t *v, int x, int y, int w, int h) {
+    if (!v) return;
+    pthread_mutex_lock(&v->mb_mu);
+    v->cut_x = x;
+    v->cut_y = y;
+    v->cut_w = w;
+    v->cut_h = h;
+    pthread_mutex_unlock(&v->mb_mu);
 }
 
 void tr_pw_video_request_settle(tr_pw_video_t *v) {

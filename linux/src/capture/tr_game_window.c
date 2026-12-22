@@ -406,6 +406,38 @@ typedef union {
     long pad[24];
 } client_event_t;
 
+void tr_game_window_move_y(uint64_t window, int dy) {
+    char out[1024], cmd[128];
+    if (window <= 1 || !dy) return;
+    snprintf(cmd, sizeof(cmd), "xwininfo -id 0x%llx 2>/dev/null", (unsigned long long)window);
+    if (!run(cmd, out, sizeof(out))) return;
+    const char *px = strstr(out, "Absolute upper-left X:"), *py = strstr(out, "Absolute upper-left Y:");
+    static void *lib;
+    if (!lib) lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!px || !py || !lib) return;
+    typedef int (*handler_fn)(void *, void *);
+    void *(*open_d)(const char *) = (void *(*)(const char *))dlsym(lib, "XOpenDisplay");
+    int (*close_d)(void *) = (int (*)(void *))dlsym(lib, "XCloseDisplay");
+    handler_fn (*on_error)(handler_fn) = (handler_fn (*)(handler_fn))dlsym(lib, "XSetErrorHandler");
+    unsigned long (*atom)(void *, const char *, int) = (unsigned long (*)(void *, const char *, int))dlsym(lib, "XInternAtom");
+    unsigned long (*root)(void *) = (unsigned long (*)(void *))dlsym(lib, "XDefaultRootWindow");
+    int (*send)(void *, unsigned long, int, long, client_event_t *) =
+        (int (*)(void *, unsigned long, int, long, client_event_t *))dlsym(lib, "XSendEvent");
+    int (*sync)(void *, int) = (int (*)(void *, int))dlsym(lib, "XSync");
+    if (!open_d || !close_d || !on_error || !atom || !root || !send || !sync) return;
+    void *d = open_d(NULL);
+    if (!d) return;
+    on_error(ignore_x_error);
+    client_event_t e = { .c = { .type = 33 /* ClientMessage */, .window = (unsigned long)window, .format = 32 } };
+    e.c.message_type = atom(d, "_NET_MOVERESIZE_WINDOW", 0);
+    e.c.l[0] = 10 /* StaticGravity */ | 1 << 8 /* x */ | 1 << 9 /* y */ | 2 << 12 /* asked for by the user */;
+    e.c.l[1] = atoi(px + 22);
+    e.c.l[2] = atoi(py + 22) + dy;
+    send(d, root(d), 0, 1L << 19 | 1L << 20 /* SubstructureNotify | SubstructureRedirect */, &e);
+    sync(d, 0);
+    close_d(d);
+}
+
 bool tr_game_window_close(uint64_t window) {
     if (window <= 1) return false;
     char out[1024], cmd[128];

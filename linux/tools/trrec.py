@@ -161,7 +161,7 @@ class Rec:
         for e in self.events:
             e["s"] = e["t"] / 1e6 - self.t0
         rows = [l.split(",") for l in rd(j("video.idx")).splitlines()]
-        self.vid = np.array([[int(r[0]) / 1e6 - self.t0, int(r[1]), int(r[2]), int(r[3]), int(r[4]), float(r[5]), int(r[6])] for r in rows if len(r) == 7] or np.zeros((0, 7)), dtype=float).reshape(-1, 7)
+        self.vid = np.array([[int(r[0]) / 1e6 - self.t0, int(r[1]), int(r[2]), int(r[3]), int(r[4]), float(r[5]), int(r[6]), int((r + [0])[7])] for r in rows if len(r) in (7, 8)] or np.zeros((0, 8)), dtype=float).reshape(-1, 8)
         self.aud = np.array([int(l.split(",")[0]) / 1e6 - self.t0 for l in rd(j("audio.idx")).splitlines() if l.count(",") == 1])
         self.viewer = []
         for l in rd(j("viewer.jsonl")).splitlines():
@@ -200,7 +200,11 @@ class Rec:
                 continue
             c = t[h].split(",")
             ie, it = c.index("elapsed"), c.index("frametime")
+            # MangoHud sometimes gives a frame the time since boot; and other programs on the desktop log too.
             v = [(float(r[ie]) / 1e9, float(r[it])) for r in (l.split(",") for l in t[h + 1:]) if len(r) == len(c)]
+            v = [(e, x) for i, (e, x) in enumerate(v) if i == 0 and x < 1000 or i and x < (e - v[i - 1][0]) * 1000 + 100]
+            if len(v) < 60:
+                continue
             try:
                 birth = float(subprocess.run(["stat", "-c", "%.W", f], capture_output=True, text=True).stdout)
             except ValueError:
@@ -280,7 +284,7 @@ def table(R):
         gap = np.diff(R.vid[:, 0], prepend=R.vid[0, 0]) * 1000
         for i in range(n):
             v = R.vid[a[i]:b[i]]
-            T[i].update(sent=len(v), mbps=round(float(v[:, 1].sum()) * 8 / 1e6, 1), sent_gap=round(float(gap[a[i]:b[i]].max()), 0) if len(v) else None,
+            T[i].update(sent=len(v), new=int((v[:, 7] == 0).sum()), mbps=round(float(v[:, 1].sum()) * 8 / 1e6, 1), sent_gap=round(float(gap[a[i]:b[i]].max()), 0) if len(v) else None,
                         enc_ms=round(float(v[:, 5].mean()), 1) if len(v) else None, size="%dx%d" % tuple(v[-1, 3:5]) if len(v) else "")
     if len(R.pad_t):
         a, b = buckets(R.pad_t)
@@ -325,7 +329,7 @@ def num(x):
         return x
 
 
-COLS = ("s phase game_fps game_max_ms game_slow sent sent_gap enc_ms mbps size recv dec shown show_gap drop freeze lost nack pli rtt dec_ms buf_ms conn visible "
+COLS = ("s phase game_fps game_max_ms game_slow new sent sent_gap enc_ms mbps size recv dec shown show_gap drop freeze lost nack pli rtt dec_ms buf_ms conn visible "
         "reports rep_gap active snd a_conceal gpu vram gpu_mhz gpu_w gpu_c enc throttle cpu core_max mhz cpu_c mem_free swap_used psi_mem psi_io game_cpu game_rss profile path appid "
         "d_wifi_dbm d_wifi_tx d_wifi_rx d_cpu_c d_gpu_c d_watt d_gpu d_bat d_ac d_load d_mem_free_mb").split()
 
@@ -374,8 +378,9 @@ def analyse(R, T, pictures=None):
     elif play and R.kind == "game" and R.appid:
         add(0, 0, 1, "no frame times", "MangoHud isn't in this game: only the stream's frame rate is known")
     # --- capture and encoder: game fine, stream not
-    for a, b, r in spans(lambda x: x.get("sent") is not None and x["sent"] < 54 and x.get("game_fps", 0) >= 57):
-        add(a, b + 1, 3 if min(x["sent"] for x in r) < 40 else 2, "host stream", "game at %d fps but only %d pictures a second sent" % (max(x["game_fps"] for x in r), min(x["sent"] for x in r)))
+    for a, b, r in spans(lambda x: x.get("new") is not None and x["new"] < 54 and x.get("game_fps", 0) >= 57 and (x["mbps"] or 0) > 3):  # less: a still menu
+        low = min(x["new"] for x in r)
+        add(a, b + 1, 3 if low < 40 else 2, "host stream", "game at %d fps but only %d new pictures a second captured (%d s like this)" % (max(x["game_fps"] for x in r), low, len(r)))
     for a, b, r in spans(lambda x: (x.get("enc_ms") or 0) > 12):
         add(a, b + 1, 2, "encoder", "encoding took %.0f ms a picture" % max(x["enc_ms"] for x in r))
     if len(R.vid) and (R.vid[:, 6] == 0).any():
@@ -495,7 +500,7 @@ def summary(R, T):
         w = np.sort(f)[::-1]
         S["game"] = {"fps": round(1000 / float(f.mean()), 1), "low1": round(1000 / float(w[:max(1, len(w) // 100)].mean()), 1), "low01": round(1000 / float(w[:max(1, len(w) // 1000)].mean()), 1),
                      "over20ms": round(100 * float((f > 20).mean()), 2), "over33ms": int((f > 33.4).sum()), "max_ms": round(float(f.max()), 1)}
-    S["stream"] = {"size": next((x["size"] for x in reversed(play) if x.get("size")), ""), "sent": avg(g("sent", play)), "shown": avg(g("shown", play)), "mbps": avg(g("mbps", play)),
+    S["stream"] = {"size": next((x["size"] for x in reversed(play) if x.get("size")), ""), "new": avg(g("new", play)), "sent": avg(g("sent", play)), "shown": avg(g("shown", play)), "mbps": avg(g("mbps", play)),
                    "rtt": avg(g("rtt", play)), "lost": sum(g("lost", play)), "drop": sum(g("drop", play)), "dec_ms": avg(g("dec_ms", play)), "buf_ms": avg(g("buf_ms", play))}
     S["pc"] = {"gpu_avg": avg(g("gpu", play)), "gpu_max": max(g("gpu", play), default=None), "vram_max": max(g("vram", play), default=None), "gpu_c": max(g("gpu_c", play), default=None),
                "core_avg": avg(g("core_max", play)), "cpu_c": max(g("cpu_c", play), default=None), "mem_free_min": min(g("mem_free", play), default=None), "power": next((x["profile"] for x in play if x.get("profile")), "")}
@@ -515,7 +520,7 @@ def report(R, T, S, P, video):
         o.append("- Launch: %.0f s from asking Steam to the game's first picture" % S["launch_s"])
     if "game" in S:
         o.append("- Game: {fps} fps, slowest 1% {low1}, slowest 0.1% {low01}, {over20ms}% of frames over 20 ms, {over33ms} over 33 ms, worst {max_ms} ms".format(**S["game"]))
-    o.append("- Stream: {size}, {sent} sent and {shown} shown a second, {mbps} Mb/s, answer {rtt} ms, lost {lost}, dropped {drop}, decode {dec_ms} ms, buffer {buf_ms} ms".format(**S["stream"]))
+    o.append("- Stream: {size}, {new} new pictures, {sent} sent and {shown} shown a second, {mbps} Mb/s, answer {rtt} ms, lost {lost}, dropped {drop}, decode {dec_ms} ms, buffer {buf_ms} ms".format(**S["stream"]))
     o.append("- PC: graphics {gpu_avg}% (max {gpu_max}), video memory max {vram_max} MB, {gpu_c} C, busiest core {core_avg}%, CPU {cpu_c} C, memory free min {mem_free_min} MB, {power}".format(**S["pc"]))
     o.append("- Deck: Wi-Fi {wifi_dbm} dBm, {temp} C, {watt} W, battery {battery}%".format(**S["deck"]))
     if "inputs" in S:
@@ -534,12 +539,12 @@ def report(R, T, S, P, video):
     o += ["", "## What happened", ""]
     for s, m in story(R):
         o.append("- %s %s" % (ms(s), m))
-    o += ["", "## Every 10 seconds", "", "time | game fps (worst ms) | sent | shown (gap ms) | rtt | lost | gpu % | vram | cores | input", "-|-|-|-|-|-|-|-|-|-"]
+    o += ["", "## Every 10 seconds", "", "time | game fps (worst ms) | new | sent | shown (gap ms) | rtt | lost | gpu % | vram | cores | input", "-|-|-|-|-|-|-|-|-|-|-"]
     step = 10 if len(T) <= 900 else 60
     A = lambda r, k, fn: (lambda q: fn(q) if q else "")([x[k] for x in r if isinstance(x.get(k), (int, float))])
     for i in range(0, len(T), step):
         r = T[i:i + step]
-        o.append("%s %s | %s (%s) | %s | %s (%s) | %s | %s | %s | %s | %s | %s" % (ms(i).split(".")[0], r[0]["phase"], A(r, "game_fps", min), A(r, "game_max_ms", max), A(r, "sent", min), A(r, "shown", min), A(r, "show_gap", max),
+        o.append("%s %s | %s (%s) | %s | %s | %s (%s) | %s | %s | %s | %s | %s | %s" % (ms(i).split(".")[0], r[0]["phase"], A(r, "game_fps", min), A(r, "game_max_ms", max), A(r, "new", min), A(r, "sent", min), A(r, "shown", min), A(r, "show_gap", max),
                  A(r, "rtt", max), A(r, "lost", sum), A(r, "gpu", max), A(r, "vram", max), A(r, "core_max", max), "yes" if A(r, "active", max) else ""))
     o += ["", "Video: " + video, "Read more: trrec.py rows|inputs|log|frames %s T0 T1" % os.path.basename(R.d), ""]
     open(R.d + "/report.md", "w").write("\n".join(o))
@@ -623,7 +628,7 @@ def look(R, T):
             quiet = x.max(1) < 0.0005
             inplay = np.array([R.playing(i + s0) for i in range(n)])
             if inplay.sum() > 15 and quiet[inplay].all():
-                out.append([R.on, R.off_t, 3, "sound", "no sound at all from the PC"])
+                out.append([R.on, R.off_t, 2 if inplay.sum() > 60 else 1, "sound", "no sound at all from the PC (a silent menu?)"])
             else:
                 e = np.flatnonzero(np.diff(np.concatenate([[0], (quiet & inplay).astype("i1"), [0]])))
                 out += [[p + s0, q + s0, 1, "sound", "silent for %d s" % (q - p)] for p, q in zip(e[::2], e[1::2]) if q - p >= 10]

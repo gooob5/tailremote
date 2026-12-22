@@ -32,6 +32,8 @@ bool tr_game_window_mapped(uint64_t window);
 bool tr_game_window_painted(uint64_t surface);
 /* Activate the game's X window again (not Big Picture, not a Wayland game). */
 void tr_game_window_refocus(uint64_t window);
+/* Move the window up or down on the screen. */
+void tr_game_window_move_y(uint64_t window, int dy);
 /* Ask the window to close, as its close button does. False: it can't be asked. */
 bool tr_game_window_close(uint64_t window);
 /* The newest window of a game, focused or not; 0 if none. */

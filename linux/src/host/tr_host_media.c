@@ -53,7 +53,7 @@ static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
 
     tailrtc_send_video_frame_ex(s->rtc, &vf);
     tr_rec_video(s, pkt->data, pkt->size, pkt->is_keyframe, s->codec == TR_CODEC_HEVC, s->frame_width, s->frame_height,
-                 pkt->encode_ms);
+                 pkt->encode_ms, s->frame_repeat);
     atomic_fetch_add(&s->frames_encoded, 1);
     s->total_encode_sec += pkt->encode_ms / 1000.0;
 }
@@ -101,6 +101,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     }
 
     bool idr = atomic_exchange(&s->force_idr, false);
+    s->frame_repeat = frame->is_repeat;
     if (tr_encoder_encode(s->enc, frame, idr) != 0) {
         if (frame->is_dmabuf && s->cap) {
             atomic_store(&s->capture_dmabuf, false);

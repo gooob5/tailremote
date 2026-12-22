@@ -71,6 +71,7 @@ typedef struct tr_session {
     double total_encode_sec;
     uint32_t frame_width;
     uint32_t frame_height;
+    bool     frame_repeat; /* the picture being encoded is the last one again */
     uint32_t target_bitrate_bps;
     char backend[64];
     char last_error[128];

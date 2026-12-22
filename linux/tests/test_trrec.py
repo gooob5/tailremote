@@ -21,7 +21,7 @@ def make(d, fault=""):
             s = i / 60
             if fault == "capture" and 30 <= s < 33 and i % 3:
                 continue
-            f.write("%d,%d,%d,%d,%d,4.0,1\n" % (us(s), 60000, i == 0, 1280, 720 if fault == "size" else 800))
+            f.write("%d,%d,%d,%d,%d,4.0,1,%d\n" % (us(s), 60000, i == 0, 1280, 720 if fault == "size" else 800, int(fault == "repeats" and 30 <= s < 33 and i % 3 == 0)))
     with open(d + "/audio.idx", "w") as f:
         for i in range(N * 50):
             if not (fault == "sound" and 30 <= i / 50 < 30.6):
@@ -93,7 +93,7 @@ class Report(unittest.TestCase):
         self.assertIn("60.2 fps", text)
 
     def test_faults(self):
-        for fault, kind, at in (("capture", "host stream", 30), ("sound", "sound", 30), ("pad", "controls", 30), ("stuck", "controls", 12), ("net", "network", 30), ("rtt", "network", 30),
+        for fault, kind, at in (("capture", "host stream", 30), ("repeats", "host stream", 30), ("sound", "sound", 30), ("pad", "controls", 30), ("stuck", "controls", 12), ("net", "network", 30), ("rtt", "network", 30),
                                 ("stall", "Deck picture", 30), ("loss", "network", 30), ("decode", "Deck decode", 30), ("gapsound", "sound", 30), ("mark", "MARKED", 15), ("log", "log deck", 20),
                                 ("gpu", "game fps", 30), ("heat", "heat", 31), ("saver", "power", 0), ("size", "picture size", 13), ("lost", "end", N), ("left", "end", N), ("never", "launch", 1.5), ("hostlog", "log host", 31)):
             with self.subTest(fault):

@@ -37,6 +37,7 @@ tr_mutter_session_t *tr_mutter_session_open(const char *c, int m) { (void)c; (vo
 tr_mutter_session_t *tr_mutter_session_open_input_only(void) { return NULL; }
 tr_mutter_session_t *tr_mutter_session_open_area(int x, int y, int w, int h, int m) { (void)x; (void)y; (void)w; (void)h; (void)m; return NULL; }
 void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h) { (void)s; (void)w; (void)h; }
+void tr_mutter_session_set_origin(tr_mutter_session_t *s, int x, int y) { (void)s; (void)x; (void)y; }
 uint32_t tr_mutter_session_node_id(tr_mutter_session_t *s) { (void)s; return 0; }
 bool tr_mutter_session_closed(tr_mutter_session_t *s) { (void)s; return true; }
 void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) { (void)s; *w = 0; *h = 0; }
@@ -108,6 +109,7 @@ struct tr_mutter_session {
     atomic_bool     closed;
     int             stream_w;
     int             stream_h;
+    atomic_int      origin_x, origin_y;
 
     /* Clipboard state (guarded by mu). */
     bool            clip_enabled;
@@ -562,6 +564,12 @@ void tr_mutter_session_set_stream_size(tr_mutter_session_t *s, int w, int h) {
     pthread_mutex_unlock(&s->mu);
 }
 
+void tr_mutter_session_set_origin(tr_mutter_session_t *s, int x, int y) {
+    if (!s) return;
+    atomic_store(&s->origin_x, x);
+    atomic_store(&s->origin_y, y);
+}
+
 void tr_mutter_session_stream_size(tr_mutter_session_t *s, int *w, int *h) {
     int ww = 0, hh = 0;
     if (s) {
@@ -604,6 +612,8 @@ static int send_noreply(tr_mutter_session_t *s, const char *member, const char *
 
 int tr_mutter_pointer_abs(tr_mutter_session_t *s, double x, double y) {
     if (!s || !s->stream_path[0]) return -1;
+    x += atomic_load(&s->origin_x);
+    y += atomic_load(&s->origin_y);
     int rc = send_noreply(s, "NotifyPointerMotionAbsolute", "sdd", s->stream_path, x, y);
     if (rc == 0 && !atomic_exchange(&s->pointer_primed, true)) {
         /* Mutter creates the session's virtual pointer on first use; clients

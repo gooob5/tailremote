@@ -340,7 +340,7 @@ void tr_rec_stop(const void *owner, const char *why) {
 /* ---- taps ---- */
 
 void tr_rec_video(const void *owner, const uint8_t *data, size_t len, bool key, bool hevc, uint32_t w, uint32_t h,
-                  double encode_ms) {
+                  double encode_ms, bool repeat) {
     pthread_mutex_lock(&g_mu);
     if (g_owner && g_owner == owner) {
         const uint64_t t = now_us();
@@ -350,8 +350,8 @@ void tr_rec_video(const void *owner, const uint8_t *data, size_t len, bool key, 
             const size_t n = tr_rec_ts_frame(&g_ts, buf, cap, data, len, (t - g_t0) * 9 / 100, key, hevc);
             char line[120];
             const bool kept = n && put_locked(F_VIDEO, buf, n);
-            const int m = snprintf(line, sizeof(line), "%llu,%zu,%d,%u,%u,%.2f,%d\n", (unsigned long long)t, len, key, w, h,
-                                   encode_ms, kept);
+            const int m = snprintf(line, sizeof(line), "%llu,%zu,%d,%u,%u,%.2f,%d,%d\n", (unsigned long long)t, len, key, w, h,
+                                   encode_ms, kept, repeat);
             (void)put_locked(F_VIDEO_IDX, line, (size_t)m);
             free(buf);
         }
