@@ -235,13 +235,16 @@ class Rec:
 
 
 def app_name(a):
+    a = str(a)
+    if a.isdigit() and int(a) >> 32 and int(a) & 0xffffffff == 0x02000000:
+        a = str(int(a) >> 32)  # Steam's long id of a game added by hand
     for r in (os.path.expanduser("~/.steam/steam"),):
         for lib in [r] + re.findall(r'"path"\s+"([^"]+)"', rd(r + "/steamapps/libraryfolders.vdf")):
             m = re.search(r'"name"\s+"([^"]+)"', rd(f"{lib}/steamapps/appmanifest_{a}.acf"))
             if m:
                 return m[1]
     try:
-        p = json.loads(rd(os.path.expanduser("~/.config/tailremote/profiles.json"), "{}"))
+        p = json.loads(rd(os.path.join(os.path.dirname(os.path.realpath(__file__)), "profiles.json"), "{}"))
         for g in p.get("games", {}).values():
             if a in [str(x) for x in g.get("ids", [])]:
                 return g["name"]
@@ -380,7 +383,7 @@ def analyse(R, T, pictures=None):
     # --- capture and encoder: game fine, stream not
     for a, b, r in spans(lambda x: x.get("new") is not None and x["new"] < 54 and x.get("game_fps", 0) >= 57 and (x["mbps"] or 0) > 3):  # less: a still menu
         low = min(x["new"] for x in r)
-        add(a, b + 1, 3 if low < 40 else 2, "host stream", "game at %d fps but only %d new pictures a second captured (%d s like this)" % (max(x["game_fps"] for x in r), low, len(r)))
+        add(a, b + 1, 3 if low < 40 else 2, "host stream", "game at %d fps but only %d new pictures a second (capture, or the game repeating itself: loading, a still screen) (%d s like this)" % (max(x["game_fps"] for x in r), low, len(r)))
     for a, b, r in spans(lambda x: (x.get("enc_ms") or 0) > 12):
         add(a, b + 1, 2, "encoder", "encoding took %.0f ms a picture" % max(x["enc_ms"] for x in r))
     if len(R.vid) and (R.vid[:, 6] == 0).any():

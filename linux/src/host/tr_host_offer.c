@@ -473,7 +473,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (need_wake) tr_host_wake_reaper(host);
 
         if (published && quick_leave) {
-        if (game_only) tr_rec_start(s, launch_steam ? "bigpicture" : "game"); /* never the desktop */
+        if (game_only) {
+            s->rec_kind = launch_steam ? "bigpicture" : "game";
+            tr_rec_start(s, s->rec_kind); /* never the desktop */
+        }
         tr_steam_fps_cap(60);
         tr_mic_open(); /* there before the game, so it can be picked */
     }

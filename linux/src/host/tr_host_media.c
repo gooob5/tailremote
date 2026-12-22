@@ -293,6 +293,7 @@ static int app_install_state(const char *appid, long long *done, long long *tota
 /* A viewer started a game from the Deck's library: say when it's missing, downloading
  * (installs on the host first, then starts it), running and done, as Remote Play does. */
 static atomic_bool g_launch_cancel;
+static atomic_bool g_answer_cancel; /* the viewer backed out of Steam's launch question */
 /* Steam's Vulkan shader pre-processing runs fossilize_replay; sig 0 only counts. */
 static int shader_procs(int sig) {
     DIR *d = opendir("/proc");
@@ -431,9 +432,10 @@ static void *app_watch_thread(void *arg) {
     if (is_native_app(appid) || tr_steam_client_appid(appid, cid, sizeof(cid))) st = 1; /* no Steam install record: it's ready */
     bool waiting = st != 1, seen = false, reported = false;
     tr_capture_set_game_drawn(false);
-    int gone = 0, cancel_ticks = 0;
+    int gone = 0, cancel_ticks = 0, alone = 0;
     bool shaders = false;
     atomic_store(&g_launch_cancel, false);
+    atomic_store(&g_answer_cancel, false);
     atomic_store(&g_steam_waiting, false);
     tr_capture_set_steam_waiting(false);
     atomic_store(&g_steam_shader_step, false);
@@ -511,6 +513,17 @@ static void *app_watch_thread(void *arg) {
         /* A launch question waits on the user: no time limit while it's open, as with Remote Play. */
         if (!seen && atomic_load(&g_steam_waiting)) i = 0;
         int n = tr_steam_signal_games_in("/proc", 0, NULL, 0);
+        /* The question was declined, or everybody left it open: this launch is over, and a start at this
+         * machine must not find the Deck's settings. */
+        bool viewer = false;
+        pthread_mutex_lock(&host->mu);
+        for (int k = 0; k < TR_MAX_SESSIONS && !viewer; ++k) viewer = host->sessions[k] != NULL;
+        pthread_mutex_unlock(&host->mu);
+        alone = !viewer && atomic_load(&g_steam_waiting) ? alone + 1 : 0;
+        if (!seen && n == 0 && (atomic_load(&g_answer_cancel) || alone >= 8)) {
+            fprintf(stderr, "[tailremote] steam: launch of %s given up: %s\n", appid, alone ? "nobody is left to answer" : "declined");
+            break;
+        }
         if (n > 0) {
             if (!seen) {
                 started_at = time(NULL);
@@ -630,8 +643,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         tr_rec_viewer(s, data, len);
     } else if (strcmp(type, "rec-enable") == 0) {
         const bool on = tr_rec_set_enabled(tr_jv_bool(tr_jv_get(root, "on"), true));
-        if (on) tr_rec_start(s, "game"); /* only a game stream's page asks; nothing to do if it already records */
-        else tr_rec_stop(s, "switched off");
+        if (on && s->rec_kind) tr_rec_start(s, s->rec_kind); /* nothing to do if it already records */
+        else if (!on) tr_rec_stop(s, "switched off");
         fprintf(stderr, "[tailremote] rec: recording streams is %s\n", on ? "on" : "off");
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
@@ -692,6 +705,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         if (okk && oka && okv && home) {
             char helper[512];
             snprintf(helper, sizeof(helper), "%s/.config/tailremote/trsteam.py", home);
+            if (strcmp(kind, "cancel") == 0 && atomic_load(&g_app_watch) && strcmp(appid, g_watch_app) == 0) atomic_store(&g_answer_cancel, true);
             fprintf(stderr, "[tailremote] steam: viewer answered app %s action %s: %s %s\n", appid, action[0] ? action : "?", kind, value);
             pid_t pid = fork();
             if (pid == 0) {
