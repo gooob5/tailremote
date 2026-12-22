@@ -237,24 +237,6 @@
     }
    ]
   },
-  "2835570": {
-   "name": "Buckshot Roulette",
-   "ids": [
-    "2835570"
-   ],
-   "files": [
-    {
-     "path": "~/.local/share/godot/app_userdata/Buckshot Roulette/buckshotroulette_options_12.shell",
-     "fmt": "godot",
-     "set": {
-      "setting_windowed": "true"
-     },
-     "fixed": [
-      "setting_windowed"
-     ]
-    }
-   ]
-  },
   "236390": {
    "name": "War Thunder",
    "ids": [

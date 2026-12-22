@@ -15,6 +15,7 @@
 
 #include "tr_audio_gain.h"
 #include "capture/tr_game_window.h"
+#include "capture/tr_pace.h"
 #include "host/tr_rec.h"
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
@@ -817,7 +818,56 @@ static void test_rec(void) {
     CHECK(!tr_rec_dir(dir, sizeof(dir)));
 }
 
+/* The capture worker's loop on a simulated clock: the source draws on a 240 Hz screen every `src_us`
+ * (0: only once), 20 s. Returns pictures sent; repeats and the longest wait of a new picture too. */
+static int pace_run(int64_t src_us, int *repeats, int64_t *longest) {
+    tr_pace_t p;
+    tr_pace_init(&p, 60);
+    int sent = 0, k = 0;
+    bool pending = false;
+    int64_t arrived = 0, next = 0;
+    *repeats = 0;
+    *longest = 0;
+    for (int64_t now = 1000000; now < 21000000; now += 50) {
+        int64_t t = now - 1000000;
+        if (t >= next && (src_us || !k)) {
+            pending = true;
+            arrived = now;
+            k++;
+            /* Shown at the screen's next refresh, with uneven drawing time on top. */
+            next = src_us ? (k * src_us + (k * 7919 % 13) * 200 + 4166) / 4167 * 4167 : 0;
+        }
+        if (pending && tr_pace_wait(&p, now) == 0) {
+            tr_pace_sent(&p, now, false);
+            if (now - arrived > *longest) *longest = now - arrived;
+            pending = false;
+            sent++;
+        } else if (!pending && p.last && tr_pace_repeat(&p, now) == 0) {
+            tr_pace_sent(&p, now, true);
+            sent++;
+            (*repeats)++;
+        }
+    }
+    return sent;
+}
+
+static void test_pace(void) {
+    int rep;
+    int64_t w;
+    int n = pace_run(16667, &rep, &w); /* a game at 60: every picture once, nothing extra, hardly delayed */
+    printf("pace 60: %d sent, %d repeats, longest wait %lld us\n", n, rep, (long long)w);
+    CHECK(n >= 1195 && n <= 1201 && rep <= 3 && w < 6000);
+    n = pace_run(4167, &rep, &w); /* 240 fps: cut to 60 */
+    CHECK(n >= 1195 && n <= 1201 && rep == 0);
+    n = pace_run(33333, &rep, &w); /* 30 fps: filled up, never over */
+    printf("pace 30: %d sent, %d repeats, longest wait %lld us\n", n, rep, (long long)w);
+    CHECK(n >= 1100 && n <= 1201 && w < 12000);
+    n = pace_run(0, &rep, &w); /* a still screen */
+    CHECK(n >= 1190 && n <= 1201 && rep == n - 1);
+}
+
 int main(void) {
+    test_pace();
     test_rec();
     test_audio_gain();
     test_wayland_game();

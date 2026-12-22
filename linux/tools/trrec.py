@@ -23,7 +23,7 @@ RAWB = {"R2": (8, 0), "L2": (8, 1), "R1": (8, 2), "L1": (8, 3), "Y": (8, 4), "B"
         "L5": (9, 7), "R5": (10, 0), "LPadClick": (10, 1), "RPadClick": (10, 2), "LPadTouch": (10, 3),
         "RPadTouch": (10, 4), "L3": (10, 6), "R3": (11, 2), "L4": (13, 1), "R4": (13, 2), "QAM": (14, 2)}
 AXES = {"LS": (48, 50), "RS": (52, 54), "LPad": (16, 18), "RPad": (20, 22)}
-HARMLESS = re.compile(r"haptic report|frame limit|install state|rec: |profile: .*(applied|restored|no settings)", re.I)
+HARMLESS = re.compile(r"haptic report|frame limit|install state|rec: |profile: .*(applied|restored|no settings)|error -19|adbusers", re.I)
 BADLOG = re.compile(r"\b(error|errors|failed|failure|fail|timed? ?out|refused|fallback|can't|cannot|never|crash|segfault|"
                     r"Xid|oom|out of memory|killed process|not responding|reset|gone|lost|reconnecting)\b", re.I)
 
@@ -221,6 +221,8 @@ class Rec:
         ended = [e["s"] for e in self.events if e.get("type") == "game" and e["msg"].get("type") == "game-ended"]
         self.joined = any(e.get("joined") for e in self.events if e.get("type") == "launch")
         self.on = on[0] if on else None          # the game's own picture is on screen
+        # Play is over when Exit is pressed, not when the game has finally closed.
+        ended += [s - 0.3 for s, _, m in self.hostlog if "asked to close the game" in m]
         self.off_t = min([t for t in ended if self.on is not None and t > self.on] + [self.stop])
         self.launch = next((e["s"] for e in self.events if e.get("type") == "launch"), None)
 
@@ -301,7 +303,7 @@ def table(R):
             continue
         if o.get("k") == "s":
             v, a, sh = o.get("v") or {}, o.get("a") or {}, o.get("show") or {}
-            T[i].update(shown=sh.get("n"), show_gap=sh.get("max"), recv=v.get("recv"), dec=v.get("dec"), drop=v.get("drop"), freeze=v.get("freezeMs"),
+            T[i].update(shown=sh["n"] + sh.get("missed", 0) if "n" in sh else None, show_gap=sh.get("max"), recv=v.get("recv"), dec=v.get("dec"), drop=v.get("drop"), freeze=v.get("freezeMs"),
                         lost=v.get("lost"), nack=v.get("nack"), pli=v.get("pli"), rtt=o.get("rtt"), dec_ms=v.get("decMs"), buf_ms=v.get("bufMs"),
                         a_conceal=a.get("concealed"), conn=o.get("conn"), visible=o.get("vis"))
         elif o.get("k") == "deck":
@@ -693,7 +695,8 @@ def finish(d, wait=True):
             a, b = max(0, p[0] - 1), max(p[1], p[0] + 2)
             sheet(R, [a + (b - a) * i / 7 for i in range(8)], d + "/problem-%d.jpg" % k, title="%s: %s" % (p[3], p[4]))
             p.append(k)
-        sheet(R, [R.end * (i + 0.5) / 20 for i in range(20)], d + "/overview.jpg", cols=5, width=384)
+        last = min(R.off_t + 2, R.vid[-1, 0] - 0.1)
+        sheet(R, [last * (i + 0.5) / 20 for i in range(20)], d + "/overview.jpg", cols=5, width=384)
     report(R, T, S, P, "play.mkv" if ok else "could not be made, see video-error.txt" if os.path.exists(d + "/video-error.txt") else "none")
     index()
     prune()

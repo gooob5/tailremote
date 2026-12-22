@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_pw_video.h"
+#include "tr_pace.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -90,7 +91,6 @@ struct tr_pw_video {
     bool            stop;
     pthread_t       worker;
     bool            worker_started;
-    int64_t         last_emit_us;
 
     /* Sink, guarded so detach waits for an in-flight callback. */
     pthread_mutex_t sink_mu;
@@ -139,18 +139,17 @@ static void deliver(tr_pw_video_t *v, const frame_slot_t *s, bool settle, bool r
 
 static void *worker_main(void *arg) {
     tr_pw_video_t *v = (tr_pw_video_t *)arg;
-    const int64_t min_interval = v->cfg.target_fps > 0 ? (1000000 / v->cfg.target_fps) - 1000 : 0;
+    tr_pace_t pace;
+    tr_pace_init(&pace, v->cfg.target_fps);
     pthread_mutex_lock(&v->mb_mu);
     for (;;) {
         bool repeat = false;
         while (!v->stop && !v->has_new && !v->settle_req && !repeat) {
-            if (v->cfg.constant_rate && min_interval > 0 && v->current.valid) {
+            if (v->cfg.constant_rate && pace.interval > 0 && v->current.valid) {
                 /* A still picture keeps the stream's frame rate, as Remote Play does. */
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
-                /* Counted from the last frame sent, so sending it does not stretch the interval. */
-                int64_t left = v->last_emit_us + min_interval + 1000 - mono_us();
-                if (left < 0) left = 0;
+                int64_t left = tr_pace_repeat(&pace, mono_us());
                 ts.tv_nsec += (long)left * 1000L;
                 ts.tv_sec  += ts.tv_nsec / 1000000000L;
                 ts.tv_nsec %= 1000000000L;
@@ -163,11 +162,11 @@ static void *worker_main(void *arg) {
         bool settle = false;
         if (v->has_new) {
             int64_t now = mono_us();
-            if (min_interval > 0 && v->last_emit_us && now - v->last_emit_us < min_interval) {
-                /* Frame pacing: wait out the remaining interval, newest frame wins. */
+            int64_t wait_us = tr_pace_wait(&pace, now);
+            if (wait_us > 0) {
+                /* Too early: wait, newest frame wins. */
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
-                int64_t wait_us = min_interval - (now - v->last_emit_us);
                 ts.tv_nsec += (long)(wait_us % 1000000) * 1000L;
                 ts.tv_sec  += (time_t)(wait_us / 1000000) + ts.tv_nsec / 1000000000L;
                 ts.tv_nsec %= 1000000000L;
@@ -180,9 +179,9 @@ static void *worker_main(void *arg) {
             v->pending = tmp;
             v->pending.valid = false;
             v->has_new = false;
-            v->last_emit_us = now;
+            tr_pace_sent(&pace, now, false);
         } else if (repeat) {
-            v->last_emit_us = mono_us();
+            tr_pace_sent(&pace, mono_us(), true);
         } else {
             settle = true;
         }

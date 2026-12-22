@@ -313,10 +313,14 @@ void tr_steam_fps_cap(int fps) {
     snprintf(path, sizeof(path), "%s/.config/tailremote/mangohud.conf", home);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "no_display\nfps_limit=%d\n", fps);
     char rec[600];
-    if (fps > 0 && tr_rec_dir(rec, sizeof(rec))) /* every frame's time, for the recording */
-        fprintf(f, "output_folder=%s\nautostart_log=1\nlog_interval=0\n", rec);
+    if (fps > 0 && tr_rec_dir(rec, sizeof(rec))) {
+        /* Every frame's time, for the recording. With no_display the log never starts, so: an empty, clear display. */
+        fprintf(f, "legacy_layout=0\nalpha=0\nbackground_alpha=0\noutput_folder=%s\nautostart_log=1\nlog_interval=0\n", rec);
+    } else {
+        fprintf(f, "no_display\n");
+    }
+    fprintf(f, "fps_limit=%d\n", fps);
     fclose(f);
     fprintf(stderr, "[tailremote] steam: game frame limit %d\n", fps);
 }
