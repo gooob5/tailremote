@@ -432,13 +432,6 @@ static int gdisp_remove_headless(const char *name) {
 }
 
 static void gdisp_wake_dpms(void) {
-    /* This file keeps the screens dark while streaming (GNOME still draws the windows). It is
-     * in the runtime directory, so it is gone after a restart. */
-    const char *run = getenv("XDG_RUNTIME_DIR");
-    char keep_off[512];
-    if (run && snprintf(keep_off, sizeof(keep_off), "%s/tailremote-keep-screens-off", run) < (int)sizeof(keep_off) &&
-        access(keep_off, F_OK) == 0)
-        return;
     /* org.gnome.Mutter.DisplayConfig.PowerSaveMode: 0 = on. */
     sd_bus *bus = NULL;
     if (sd_bus_open_user(&bus) < 0) return;
