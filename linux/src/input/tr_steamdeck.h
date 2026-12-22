@@ -12,7 +12,7 @@
  * read from the real controller, everything else acknowledged. Nothing is
  * sent back to the real controller.
  *
- * Needs a writable /dev/uhid (root-only by default; see docs/ubuntu/UBUNTU.md).
+ * Needs the vhci_hcd module and a writable attach file (root sets that up once).
  */
 
 #include <stdbool.h>
@@ -46,6 +46,11 @@ tr_steamdeck_t *tr_steamdeck_create(const uint8_t *attrs, size_t attrs_len,
                                     const uint8_t *serial, size_t serial_len);
 void tr_steamdeck_input(tr_steamdeck_t *d, const uint8_t *report, size_t len);
 void tr_steamdeck_destroy(tr_steamdeck_t *d);
+/* The controller on an already connected USB/IP socket (tests). */
+tr_steamdeck_t *tr_steamdeck_serve(int fd, const uint8_t *attrs, size_t attrs_len,
+                                   const uint8_t *serial, size_t serial_len);
+/* Pure: the standard-pad controls of a Deck report, for the Xbox fallback. */
+void tr_steamdeck_to_gamepad(const uint8_t *report, tr_gamepad_state_t *st);
 /* The real controller's replies, sent after the virtual one already exists:
  * used from now on and remembered for the next one. */
 void tr_steamdeck_set_ids(tr_steamdeck_t *d, const uint8_t *attrs, size_t attrs_len,

@@ -78,7 +78,11 @@ typedef struct tr_session {
     int64_t first_audio_pts_us;
     uint32_t last_pointer_seq;
     struct tr_gamepads *gamepads; /* viewer gamepads (uinput), created on first use */
-    struct tr_steamdeck *steamdeck; /* Steam Deck passthrough (uhid), from steamdeck-hello */
+    struct tr_steamdeck *steamdeck; /* virtual USB Steam Deck, the session's controller */
+    bool controller_failed;         /* no virtual Deck: said once */
+    bool pad_down;                  /* Xbox fallback: right trackpad to mouse */
+    int pad_x, pad_y;
+    double pad_rx, pad_ry;
 } tr_session_t;
 
 struct tr_host {

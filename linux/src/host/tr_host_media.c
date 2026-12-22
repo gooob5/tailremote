@@ -507,11 +507,12 @@ static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
  * session starts so it is there before the game. */
 void tr_host_controller_start(tr_session_t *s) {
     pthread_mutex_lock(&s->media_mu);
-    if (!s->steamdeck && !atomic_load(&s->tearing_down)) {
+    if (!s->steamdeck && !s->controller_failed && !atomic_load(&s->tearing_down)) {
         if (tr_steamdeck_available()) s->steamdeck = tr_steamdeck_create(NULL, 0, NULL, 0);
         tr_steamdeck_set_haptics(s->steamdeck, send_haptic, s);
         if (s->steamdeck) fprintf(stderr, "[tailremote] controller: virtual Steam Deck 28DE:1205 created\n");
-        else fprintf(stderr, "[tailremote] controller: 28DE:1205 could not be created (/dev/uhid)\n");
+        else fprintf(stderr, "[tailremote] controller: no virtual USB for 28DE:1205 (vhci_hcd); FALLBACK to Xbox 360\n");
+        s->controller_failed = !s->steamdeck;
     }
     pthread_mutex_unlock(&s->media_mu);
 }
@@ -654,6 +655,31 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_json_free(root);
 }
 
+/* No virtual Deck: an Xbox 360 pad from the Deck's reports, and the right
+ * trackpad as a relative mouse. Gyro, left trackpad and back buttons are lost. */
+static void deck_fallback(tr_session_t *s, const uint8_t *r) {
+    if (!tr_steamdeck_valid_input(r, TR_DECK_REPORT)) return;
+    tr_gamepad_state_t st;
+    tr_steamdeck_to_gamepad(r, &st);
+    if (!s->gamepads && tr_gamepad_available()) s->gamepads = tr_gamepads_create();
+    tr_gamepads_update(s->gamepads, 0, &st);
+    tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
+    const bool touch = r[10] & 0x10;
+    const int x = (int16_t)(r[20] | r[21] << 8), y = (int16_t)(r[22] | r[23] << 8);
+    if (touch && s->pad_down && in) {
+        /* A full swipe across the pad is about 1400 pixels. */
+        s->pad_rx += (x - s->pad_x) * (1400.0 / 65536.0);
+        s->pad_ry -= (y - s->pad_y) * (1400.0 / 65536.0);
+        const int dx = (int)s->pad_rx, dy = (int)s->pad_ry;
+        if (dx || dy) tr_input_mouse_move_rel(in, dx, dy);
+        s->pad_rx -= dx;
+        s->pad_ry -= dy;
+    }
+    s->pad_down = touch;
+    s->pad_x = x;
+    s->pad_y = y;
+}
+
 static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size_t len) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !data || len == 0) return;
@@ -726,7 +752,8 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     }
     if (op == 0x43 && len == 1 + TR_DECK_REPORT) {
         /* BIN_STEAMDECK: [1..64] = raw Deck input report from WebHID. */
-        tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
+        if (s->steamdeck) tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
+        else deck_fallback(s, data + 1);
         return;
     }
     if (op == 0x44 && len > 1) {
