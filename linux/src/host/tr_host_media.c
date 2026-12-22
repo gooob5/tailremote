@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_proc.h"
+#include "host/tr_rec.h"
 #include "tr_steam.h"
 #include "host/tr_mic.h"
 #include "capture/tr_game_window.h"
@@ -51,6 +52,8 @@ static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
     vf.is_keyframe = pkt->is_keyframe ? 1 : 0;
 
     tailrtc_send_video_frame_ex(s->rtc, &vf);
+    tr_rec_video(s, pkt->data, pkt->size, pkt->is_keyframe, s->codec == TR_CODEC_HEVC, s->frame_width, s->frame_height,
+                 pkt->encode_ms);
     atomic_fetch_add(&s->frames_encoded, 1);
     s->total_encode_sec += pkt->encode_ms / 1000.0;
 }
@@ -120,12 +123,14 @@ static void on_audio_packet(const uint8_t *opus_data, size_t opus_len,
     if (delta_us < 0) delta_us = 0;
     uint32_t rtp_ts = (uint32_t)(((uint64_t)delta_us * 48ULL) / 1000ULL);
     tailrtc_send_audio_packet(s->rtc, opus_data, opus_len, rtp_ts);
+    tr_rec_audio(s, opus_data, opus_len);
 }
 
 static void on_rtc_connected(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || atomic_load(&s->tearing_down)) return;
     atomic_store(&s->connected, true);
+    tr_rec_event(s, "host", "\"type\":\"connected\"");
     atomic_store(&s->disconnected_ms, 0);
     atomic_store(&s->force_idr, true);
     pthread_mutex_lock(&s->media_mu);
@@ -148,6 +153,7 @@ static void on_rtc_disconnected(void *userdata) {
     if (!s) return;
     atomic_store(&s->connected, false);
     atomic_store(&s->disconnected_ms, tr_host_now_ms());
+    tr_rec_event(s, "host", "\"type\":\"disconnected\"");
     pthread_mutex_lock(&s->media_mu);
     if (atomic_exchange(&s->pacer_active, false)) {
         tailhttp_pacer_session_ended();
@@ -167,6 +173,7 @@ static void on_rtc_request_keyframe(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
     atomic_store(&s->force_idr, true);
+    tr_rec_event(s, "host", "\"type\":\"keyframe-asked\"");
     /* PLI/FIR on a static desktop: damage-driven capture (Mutter, screencopy
      * with damage) produces no new frame, so re-emit the last one to carry the
      * IDR. trylock: this callback may run inside a send under media_mu, in
@@ -193,6 +200,7 @@ static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
         tr_encoder_set_bitrate(s->enc, clamped);
     }
     pthread_mutex_unlock(&s->media_mu);
+    if (clamped != effective_prev) tr_rec_event(s, "host", "\"type\":\"bitrate\",\"kbps\":%u", clamped / 1000);
     if (congested) {
         tailhttp_pacer_note_congestion();
     }
@@ -229,6 +237,7 @@ static size_t hex_decode(const char *hex, uint8_t *out, size_t cap) {
 static atomic_bool g_app_watch;
 static char g_watch_app[24];
 static void watch_send(tr_host_t *host, const char *msg) {
+    if (strlen(msg) < 1800) tr_rec_event(NULL, "steam", "\"type\":\"game\",\"msg\":%s", msg);
     pthread_mutex_lock(&host->mu);
     for (int k = 0; k < TR_MAX_SESSIONS; k++) {
         tr_session_t *o = host->sessions[k];
@@ -529,6 +538,7 @@ static void *app_watch_thread(void *arg) {
         }
     }
     tr_capture_set_steam_waiting(false);
+    if (!seen && watch_current(gen)) tr_steam_profile_restore(appid); /* it didn't start: this PC's settings back at once */
     if (!seen && !atomic_load(&g_launch_cancel)) {
         /* The game never started: drop Steam's unanswered launch question (launch option, EULA),
          * or Steam ignores every later start of this game. */
@@ -548,6 +558,7 @@ static void send_haptic(void *ctx, const uint8_t report[TR_DECK_REPORT]) {
     n += snprintf(m + n, sizeof(m) - (size_t)n, "\"}");
     if (s->rtc && atomic_load(&s->connected)) {
         tailrtc_send_datachannel(s->rtc, m, (size_t)n);
+        tr_rec_event(s, "input", "\"type\":\"haptic\",\"id\":\"%02x%02x%02x%02x\"", report[0], report[1], report[2], report[3]);
         static atomic_uint sent;
         unsigned k = atomic_fetch_add(&sent, 1) + 1;
         if (k == 1 || k % 500 == 0)
@@ -583,6 +594,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         double y = tr_jv_num(tr_jv_get(root, "y"), 0.5);
         uint32_t btn = (uint32_t)tr_jv_i64(tr_jv_get(root, "button"), 0);
         tr_input_mouse_move(in, x, y);
+        if (strcmp(action, "down") == 0 || strcmp(action, "up") == 0)
+            tr_rec_event(s, "input", "\"type\":\"mouse\",\"down\":%d,\"button\":%u,\"x\":%.3f,\"y\":%.3f", action[0] == 'd', btn, x, y);
         if (strcmp(action, "down") == 0) tr_input_mouse_button(in, btn, true);
         else if (strcmp(action, "up") == 0) tr_input_mouse_button(in, btn, false);
     } else if (strcmp(type, "wheel") == 0 && in) {
@@ -599,6 +612,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         const char *code = tr_jv_str(tr_jv_get(root, "code"), "");
         uint8_t mods = (uint8_t)tr_jv_i64(tr_jv_get(root, "modifiers"), 0);
         if (code[0]) {
+            tr_rec_event(s, "input", "\"type\":\"key\",\"down\":%d,\"key\":\"%s\"", strcmp(action, "down") == 0, tr_rec_key_name(code));
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
         }
     } else if (strcmp(type, "steamdeck-hello") == 0) {
@@ -611,6 +625,13 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         tr_steamdeck_set_ids(s->steamdeck, attrs, al, serial, sl);
     } else if (strcmp(type, "steamdeck-off") == 0) {
         /* Always on: the controller stays until the session ends. */
+    } else if (strcmp(type, "rec") == 0) {
+        tr_rec_viewer(s, data, len);
+    } else if (strcmp(type, "rec-enable") == 0) {
+        const bool on = tr_rec_set_enabled(tr_jv_bool(tr_jv_get(root, "on"), true));
+        if (on) tr_rec_start(s, "game"); /* only a game stream's page asks; nothing to do if it already records */
+        else tr_rec_stop(s, "switched off");
+        fprintf(stderr, "[tailremote] rec: recording streams is %s\n", on ? "on" : "off");
     } else if (strcmp(type, "steam-launch-app") == 0) {
   const char *appid = tr_jv_str(tr_jv_get(root, "appid"), "");
         /* Remote Play parity: the host already running another game -> ask the viewer (busy);
@@ -643,6 +664,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
         snprintf(g_watch_app, sizeof(g_watch_app), "%s", appid);
   fprintf(stderr, "[tailremote] steam: viewer asked to start app %s: %s\n", appid, ok ? "ok" : "refused");
+        if (strspn(appid, "0123456789") == strlen(appid))
+            tr_rec_event(s, "host", "\"type\":\"launch\",\"appid\":\"%s\",\"joined\":%d,\"ok\":%d", appid, running[0] && strcmp(running, appid) == 0, ok);
   if (ok && s->host) {
             /* A new launch replaces any earlier watch and its cancel (see g_watch_gen). */
             atomic_fetch_add(&g_watch_gen, 1);
@@ -778,6 +801,7 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         double ny = (double)read_le16(data + 5) / 65535.0;
         s->last_pointer_seq = read_le32(data + 7);
         tr_input_mouse_move(in, nx, ny);
+        tr_rec_event(s, "input", "\"type\":\"mouse\",\"down\":%d,\"button\":%u,\"x\":%.3f,\"y\":%.3f", op == 0x02, button, nx, ny);
         tr_input_mouse_button(in, button, op == 0x02);
         return;
     }
@@ -802,6 +826,7 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
             char code[256];
             memcpy(code, data + 4, code_len);
             code[code_len] = '\0';
+            if (!data[2]) tr_rec_event(s, "input", "\"type\":\"key\",\"down\":%d,\"key\":\"%s\"", op == 0x05, tr_rec_key_name(code));
             tr_input_key(in, code, op == 0x05, mods);
         }
         return;
@@ -823,6 +848,7 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     }
     if (op == 0x43 && len == 1 + TR_DECK_REPORT) {
         /* BIN_STEAMDECK: [1..64] = raw Deck input report from WebHID. */
+        tr_rec_pad(s, data + 1);
         if (s->steamdeck) tr_steamdeck_input(s->steamdeck, data + 1, TR_DECK_REPORT);
         else deck_fallback(s, data + 1);
         return;
@@ -959,6 +985,8 @@ void tr_host_game_session_left(tr_host_t *host) {
 
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
+    tr_rec_stop(s, s->host && s->host->stopping ? "host stopping" : t_viewer_lost && !atomic_load(&g_exit_requested) ? "viewer lost"
+                   : atomic_load(&g_keep_game) ? "disconnect" : "exit");
     atomic_store(&s->tearing_down, true);
     atomic_store(&s->connected, false);
     if (s->audio) {

@@ -522,6 +522,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     if (host->cfg.port == 0) host->cfg.port = 7442;
 
     tr_steam_fps_cap(0); /* a host that died mid-stream must not leave games capped */
+    tr_steam_profile_restore(NULL); /* a crash or power cut mid-game left the Deck's settings in */
     tr_mic_close();
     tr_game_banners_restore(); /* left off by a host that died mid-stream */
     if (cfg->web_dir && cfg->web_dir[0]) {

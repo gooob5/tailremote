@@ -63,6 +63,12 @@ int tr_steam_close_session(void);
 int tr_steam_close_games(void);
 bool tr_steam_launch_app(const char *appid);
 
+/* Start a program that outlives the host (its own systemd scope, no inherited descriptors). argv[0] is a full path. */
+bool tr_steam_spawn(const char *const *argv);
+
+/* This machine's own game settings back in place of the Deck's (trprofile.py); NULL: every game that isn't running. */
+void tr_steam_profile_restore(const char *appid);
+
 /* Frame limit for games while streaming (0 = none), through MangoHud's config
  * file, which it re-reads while a game runs. */
 void tr_steam_fps_cap(int fps);

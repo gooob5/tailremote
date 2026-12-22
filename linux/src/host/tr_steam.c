@@ -2,6 +2,7 @@
 
 #include "capture/tr_game_window.h"
 #include "tr_proc.h"
+#include "host/tr_rec.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -205,6 +206,38 @@ static bool spawn_detached_env(const char *const *argv, const char *ename, const
 
 static bool spawn_detached(const char *const *argv) { return spawn_detached_env(argv, NULL, NULL); }
 
+bool tr_steam_spawn(const char *const *argv) { return spawn_detached(argv); }
+
+/* ~/.config/tailremote/trprofile.py swaps in the game's settings for the Deck before it starts; its own
+ * watcher puts this machine's settings back once the game has ended, whether or not the host still runs. */
+static void profile_apply(const char *appid) {
+    const char *home = getenv("HOME");
+    char cmd[700], line[400];
+    if (!home) return;
+    snprintf(cmd, sizeof(cmd), "%s/.config/tailremote/trprofile.py", home);
+    if (access(cmd, R_OK) != 0) return;
+    snprintf(cmd, sizeof(cmd), "timeout 12 /usr/bin/python3 \"%s/.config/tailremote/trprofile.py\" apply %s 2>&1", home, appid);
+    FILE *p = popen(cmd, "re");
+    if (!p) return;
+    while (fgets(line, sizeof(line), p)) {
+        line[strcspn(line, "\r\n")] = 0;
+        fprintf(stderr, "[tailremote] profile: %s\n", line);
+    }
+    pclose(p);
+    snprintf(cmd, sizeof(cmd), "%s/.config/tailremote/trprofile.py", home);
+    const char *argv[] = {"/usr/bin/python3", cmd, "watch", appid, NULL};
+    (void)spawn_detached(argv);
+}
+
+void tr_steam_profile_restore(const char *appid) {
+    const char *home = getenv("HOME");
+    char script[600];
+    if (!home || snprintf(script, sizeof(script), "%s/.config/tailremote/trprofile.py", home) >= (int)sizeof(script)) return;
+    if (access(script, R_OK) != 0) return;
+    const char *argv[] = {"/usr/bin/python3", script, "restore", appid, NULL};
+    (void)spawn_detached(argv);
+}
+
 /* Apps the host starts itself, for the Steam Deck's own entries of games the host has outside Steam
  * (~/.config/tailremote/native-apps: "<numeric id> <absolute path> [args...]" per line).
  * They run with SteamGameId=<id>, so running, busy and close work as for Steam games.
@@ -237,6 +270,7 @@ static int launch_native(const char *appid) {
 bool tr_steam_launch_app(const char *appid) {
  if (!appid || !appid[0] || strlen(appid) > 20) return false;
  for (const char *p = appid; *p; p++) if (*p < '0' || *p > '9') return false;
+ profile_apply(appid);
  int nat = launch_native(appid);
  if (nat >= 0) return nat == 1;
  char exe[512], url[64]; const char *argv[6];
@@ -280,6 +314,9 @@ void tr_steam_fps_cap(int fps) {
     FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f, "no_display\nfps_limit=%d\n", fps);
+    char rec[600];
+    if (fps > 0 && tr_rec_dir(rec, sizeof(rec))) /* every frame's time, for the recording */
+        fprintf(f, "output_folder=%s\nautostart_log=1\nlog_interval=0\n", rec);
     fclose(f);
     fprintf(stderr, "[tailremote] steam: game frame limit %d\n", fps);
 }

@@ -180,6 +180,7 @@ set(TR_LINUX_SOURCES
   src/input/tr_gamepad.c
   src/input/tr_steamdeck.c
   src/host/tr_steam.c
+  src/host/tr_rec.c
   src/capture/tr_game_window.c
   src/host/tr_mic.c
   src/portal/tr_portal.c
@@ -432,6 +433,7 @@ if(BUILD_TESTING)
     src/input/tr_gamepad.c
     src/input/tr_steamdeck.c
     src/host/tr_steam.c
+  src/host/tr_rec.c
     src/tr_proc.c
   src/capture/tr_game_window.c
   src/host/tr_mic.c
@@ -450,6 +452,12 @@ if(BUILD_TESTING)
   target_compile_options(test_ubuntu_units PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(test_ubuntu_units PRIVATE m)
   add_test(NAME test_ubuntu_units COMMAND test_ubuntu_units)
+  find_program(TR_PYTHON3 python3)
+  if(TR_PYTHON3)
+    add_test(NAME test_profiles COMMAND ${TR_PYTHON3} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profiles.py")
+    add_test(NAME test_trrec COMMAND ${TR_PYTHON3} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trrec.py")
+    set_tests_properties(test_profiles test_trrec PROPERTIES LABELS "unit")
+  endif()
   set_tests_properties(test_ubuntu_units PROPERTIES LABELS "ubuntu;unit")
 
   if(TR_HAS_OPENH264)

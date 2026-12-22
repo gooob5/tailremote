@@ -15,6 +15,7 @@
 
 #include "tr_audio_gain.h"
 #include "capture/tr_game_window.h"
+#include "host/tr_rec.h"
 #include "tr_desktop.h"
 #include "encoder/tr_sw_convert.h"
 #include "gnome/tr_clipboard_gnome.h"
@@ -788,7 +789,36 @@ static void test_audio_gain(void) {
     CHECK(pcm[0] == 1.0f && pcm[N * 2 - 1] == 1.0f);
 }
 
+static void test_rec(void) {
+    /* Typed text never reaches a recording. */
+    CHECK(strcmp(tr_rec_key_name("KeyA"), "(character)") == 0);
+    CHECK(strcmp(tr_rec_key_name("Digit7"), "(character)") == 0);
+    CHECK(strcmp(tr_rec_key_name("Enter"), "Enter") == 0);
+    static uint8_t in[5000], out[8000];
+    for (size_t i = 0; i < sizeof(in); i++) in[i] = (uint8_t)(i * 7);
+    tr_rec_ts_t ts = {{0}};
+    int bad = 0;
+    for (size_t len = 1; len <= sizeof(in); len += len < 600 ? 1 : 97) {
+        const size_t n = tr_rec_ts_frame(&ts, out, sizeof(out), in, len, 123456, len % 2, false);
+        size_t got = 0;
+        if (!n || n % 188 || n > tr_rec_ts_size(len)) bad++;
+        for (size_t p = 0; p < n; p += 188) {
+            const uint8_t *k = out + p;
+            if (k[0] != 0x47) bad++;
+            if ((k[1] & 0x1f) != 1 || k[2]) continue; /* tables */
+            size_t at = 4 + ((k[3] & 0x20) ? 1u + k[4] : 0) + ((k[1] & 0x40) ? 14 : 0);
+            for (; at < 188; at++, got++) if (got >= len || k[at] != in[got]) bad++;
+        }
+        if (got != len) bad++;
+    }
+    CHECK(bad == 0);
+    CHECK(tr_rec_ts_frame(&ts, out, 188, in, 4000, 0, true, false) == 0);
+    char dir[64];
+    CHECK(!tr_rec_dir(dir, sizeof(dir)));
+}
+
 int main(void) {
+    test_rec();
     test_audio_gain();
     test_wayland_game();
     test_monitor_layout();

@@ -5,6 +5,7 @@ import { installDisplaySwitcher } from './display-switcher.js';
 import { installGameInput } from './game-input.js'; import { createDeskPad } from './deck-pad.js';
 import { launch, isDeckViewer, deckDisplaySize } from './launch-params.js';
 import { startMic } from './mic.js';
+import { startRecorder } from './recorder.js';
 import { createExitChord, deckSelectStart, resolveReturn } from './exit.js';
 import { installSteamDeck, isDeckPad } from './steamdeck-hid.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
@@ -669,6 +670,7 @@ function startViewer() {
   const returnUrl = resolveReturn(location.search, location.href, sessionStorage);
   if (launch.game || isDeckViewer(launch, screen.width, screen.height))
     startMic((frame) => current?.sendInput(frame), (e) => console.warn('microphone unavailable:', e.message));
+  if (launch.game || launch.steam) startRecorder({ session: () => current, video: $('screen') });
   window.trPanel = {
       streamSettings: () => streamLimits(),
       // Bandwidth applies now; frame rate and resolution apply from the next stream.
