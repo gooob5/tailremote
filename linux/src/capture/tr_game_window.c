@@ -2,7 +2,9 @@
 
 #include "host/tr_steam.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -30,6 +32,46 @@ static bool run(const char *cmd, char *out, size_t cap) {
     return pclose(p) == 0 && n > 0;
 }
 
+/* The Flatpak a process runs in, as its control group; false outside one. Readable for every process. */
+static bool flatpak_scope(const char *proc_dir, const char *pid, char *out, size_t cap) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s/cgroup", proc_dir, pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    const bool hit = fgets(out, (int)cap, f) && strstr(out, "/app-flatpak-");
+    fclose(f);
+    return hit;
+}
+
+/* A game in a Flatpak can keep its processes closed to us (Sober does): its client has no name then, and
+ * no environment to read. The Flatpak's helpers do carry the game's id, in the same control group. */
+static bool hidden_flatpak_game(const char *proc_dir) {
+    enum { MAX = 8 };
+    char scopes[MAX][256], scope[256], id[24], path[300];
+    int n = 0;
+    bool hidden = false;
+    for (int pass = 0; pass < 2 && !hidden && (pass == 0 || n > 0); pass++) {
+        DIR *d = opendir(proc_dir);
+        if (!d) return false;
+        struct dirent *e;
+        while (!hidden && (e = readdir(d)) != NULL) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            if (pass == 0) {
+                if (n < MAX && tr_steam_proc_gameid(proc_dir, e->d_name, id, sizeof(id)) &&
+                    flatpak_scope(proc_dir, e->d_name, scopes[n], sizeof(scopes[n]))) n++;
+                continue;
+            }
+            if (!flatpak_scope(proc_dir, e->d_name, scope, sizeof(scope))) continue;
+            snprintf(path, sizeof(path), "%s/%s/environ", proc_dir, e->d_name);
+            FILE *f = fopen(path, "r");
+            if (f) { fclose(f); continue; }
+            for (int i = 0; i < n && !hidden; i++) hidden = errno == EACCES && strcmp(scopes[i], scope) == 0;
+        }
+        closedir(d);
+    }
+    return hidden;
+}
+
 /* `ss -xpH`: "u_str ESTAB 0 0 /run/user/1000/wayland-0 33521 * 33522 users:((...))" is the server's
  * end; the client's has the two numbers swapped and names the program. */
 bool tr_game_window_wayland_in(const char *sockets, const char *proc_dir) {
@@ -37,6 +79,7 @@ bool tr_game_window_wayland_in(const char *sockets, const char *proc_dir) {
     unsigned long long clients[MAX], own = 0, peer = 0;
     char path[256];
     int n = 0;
+    bool unnamed = false;
     for (const char *l = sockets; l && *l && n < MAX; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
         if (sscanf(l, "%*s %*s %*s %*s %255s %llu %*s %llu", path, &own, &peer) != 3 || !peer) continue;
         const char *name = strrchr(path, '/');
@@ -48,13 +91,15 @@ bool tr_game_window_wayland_in(const char *sockets, const char *proc_dir) {
         while (i < n && clients[i] != own) i++;
         if (i == n) continue;
         const char *end = strchr(l, '\n');
+        const char *users = strstr(l, "users:");
+        if (!users || (end && users > end)) unnamed = true;
         for (const char *p = strstr(l, "pid="); p && (!end || p < end); p = strstr(p + 4, "pid=")) {
             char num[16], game[24];
             snprintf(num, sizeof(num), "%ld", strtol(p + 4, NULL, 10));
             if (tr_steam_proc_gameid(proc_dir, num, game, sizeof(game))) return true;
         }
     }
-    return false;
+    return unnamed && hidden_flatpak_game(proc_dir);
 }
 
 /* Whether the game that runs draws through Wayland itself, without an X window. Only once it has been

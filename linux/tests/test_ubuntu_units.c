@@ -719,6 +719,35 @@ static void test_wayland_game(void) {
     CHECK(!tr_game_window_wayland_in(GAME_X TERMINAL, dir));
     CHECK(!tr_game_window_wayland_in("", dir));
     CHECK(!tr_game_window_wayland_in("u_str LISTEN 0 4096 /run/user/1000/wayland-0 30 * 0\n", dir));
+    /* A Flatpak game that hides its processes: 71 is its helper, 73 the closed one. */
+#define HIDDEN "u_str ESTAB 0 0 /run/user/1000/wayland-0 800 * 801 users:((\"gnome-shell\",pid=4,fd=6))\n" \
+               "u_str ESTAB 0 0 * 801 * 800\n"
+    const char *const app = "0::/user.slice/app.slice/app-flatpak-org.example.Game-1.scope\n";
+    CHECK(!tr_game_window_wayland_in(HIDDEN, dir)); /* someone else's */
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, i ? "73" : "71");
+        if (i) CHECK(mkdir(path, 0700) == 0);
+        snprintf(path, sizeof(path), "%s/%s/cgroup", dir, i ? "73" : "71");
+        FILE *f = fopen(path, "w");
+        CHECK(f != NULL);
+        if (f) { fputs(app, f); fclose(f); }
+    }
+    snprintf(path, sizeof(path), "%s/73/environ", dir);
+    FILE *closed = fopen(path, "w");
+    CHECK(closed != NULL);
+    if (closed) fclose(closed);
+    CHECK(!tr_game_window_wayland_in(HIDDEN, dir)); /* readable, and not a game */
+    CHECK(chmod(path, 0) == 0);
+    if (geteuid() != 0) CHECK(tr_game_window_wayland_in(HIDDEN, dir));
+    CHECK(!tr_game_window_wayland_in(TERMINAL, dir)); /* no unnamed client */
+    remove(path);
+    snprintf(path, sizeof(path), "%s/73/cgroup", dir);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/73", dir);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/71/cgroup", dir);
+    remove(path);
+#undef HIDDEN
 #undef GAME_X
 #undef TERMINAL
     for (int i = 0; i < 2; i++) {
