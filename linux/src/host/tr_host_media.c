@@ -440,12 +440,12 @@ static void *app_watch_thread(void *arg) {
         }
         /* Steam's own view of the launch (install, update, launch step, running), for the
          * viewer's launch screen: sent when it changes, until the game is up. */
-        if (!seen && (i % 2 == 0) && trsteam_run("status", appid, sst, sizeof(sst)) && strcmp(sst, last_sst) != 0) {
+        if (!seen && !atomic_load(&g_steam_shader_step) && (i % 2 == 0) && trsteam_run("status", appid, sst, sizeof(sst)) && strcmp(sst, last_sst) != 0) {
             snprintf(last_sst, sizeof(last_sst), "%s", sst);
             watch_send(host, sst);
         }
         /* Only during this launch's own shader step: Steam also processes shaders in the background. */
-        int sp = seen || !atomic_load(&g_steam_shader_step) ? 0 : shader_procs(0);
+        int sp = !seen && atomic_load(&g_steam_shader_step); /* the step, not the worker: it pauses between batches */
         if (sp > 0 && !shaders) {
             shaders = true;
             watch_send(host, "{\"type\":\"game-state\",\"state\":\"shaders\"}");
@@ -633,6 +633,11 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         }
  } else if (strcmp(type, "audio-gain") == 0) {
         tr_audio_set_gain(s->audio, tr_jv_num(tr_jv_get(root, "gain"), 1.0));
+    } else if (strcmp(type, "steam-skip-shaders") == 0) {
+        if (atomic_load(&g_app_watch)) {
+            bool ok = trsteam_run("skip", g_watch_app, NULL, 0);
+            fprintf(stderr, "[tailremote] steam: viewer skipped shader processing for %s: %s\n", g_watch_app, ok ? "sent" : "failed");
+        }
     } else if (strcmp(type, "steam-close-game") == 0) {
         if (atomic_load(&g_viewer_busy)) {
             fprintf(stderr, "[tailremote] steam: close ignored: the viewer never joined the host's game\n");

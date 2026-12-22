@@ -669,6 +669,18 @@ function startViewer() {
     exit: () => exitViewer(), guide: () => game?.pulseGuide?.(), closeGame: () => current?.sendInput({ type: 'steam-close-game' }) ?? false, setGain: (g) => { const n = Number(g); return Number.isFinite(n) && (current?.sendInput({ type: 'audio-gain', gain: n }) ?? false); }, status: () => ({ connected: Boolean(current?.id), steam: Boolean(launch.steam), path: location.pathname, app: launchedApp, gameRunning, gameState }), launchApp: (appid) => { if (!/^\d{1,20}$/.test(String(appid))) return false; launchedApp = String(appid); gameState = null; gameRunning = false; return current?.sendInput({ type: 'steam-launch-app', appid: launchedApp }) ?? false; } };
   let launchedApp = ''; let gameRunning = false; let gameState = null;
   window.addEventListener('tailremote-game-state', (e) => { gameState = e.detail; });
+  // Remote Play's shader screen can be skipped.
+  const skip = document.createElement('button');
+  skip.textContent = 'Skip';
+  skip.style.cssText = 'position:fixed;left:50%;bottom:12%;transform:translateX(-50%);z-index:2147483647;min-width:200px;padding:14px 40px;border:0;border-radius:2px;background:#3d4450;color:#fff;font:600 18px "Motiva Sans",sans-serif';
+  skip.hidden = true;
+  skip.onclick = () => { current?.sendInput({ type: 'steam-skip-shaders' }); skip.hidden = true; };
+  document.body.append(skip);
+  window.addEventListener('tailremote-game-state', ({ detail }) => {
+    if (detail?.state === 'shaders') skip.hidden = false;
+    else if (['launching', 'not-started', 'not-installed', 'busy'].includes(detail?.state)) skip.hidden = true;
+  });
+  window.addEventListener('tailremote-game-started', () => { skip.hidden = true; });
   window.addEventListener('tailremote-game-started', () => { gameRunning = true; });
   window.addEventListener('tailremote-game-ended', () => { if (launchedApp) exitViewer(); });
   const exitViewer = () => {

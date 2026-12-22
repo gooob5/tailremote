@@ -116,7 +116,7 @@ static bool slot_reserve(frame_slot_t *s, size_t need) {
     return true;
 }
 
-static void deliver(tr_pw_video_t *v, const frame_slot_t *s, bool settle) {
+static void deliver(tr_pw_video_t *v, const frame_slot_t *s, bool settle, bool repeat) {
     pthread_mutex_lock(&v->sink_mu);
     if (v->sink && s->valid) {
         tr_frame_t f;
@@ -128,7 +128,7 @@ static void deliver(tr_pw_video_t *v, const frame_slot_t *s, bool settle) {
         f.dmabuf_fd  = -1;
         f.shm_data   = s->data;
         f.shm_size   = (size_t)s->stride * s->height;
-        f.pts_us     = settle ? mono_us() : s->pts_us;
+        f.pts_us     = settle || repeat ? mono_us() : s->pts_us;
         f.is_dmabuf  = false;
         f.is_settle  = settle;
         f.y_invert   = false;
@@ -142,8 +142,19 @@ static void *worker_main(void *arg) {
     const int64_t min_interval = v->cfg.target_fps > 0 ? (1000000 / v->cfg.target_fps) - 1000 : 0;
     pthread_mutex_lock(&v->mb_mu);
     for (;;) {
-        while (!v->stop && !v->has_new && !v->settle_req) {
-            pthread_cond_wait(&v->mb_cv, &v->mb_mu);
+        bool repeat = false;
+        while (!v->stop && !v->has_new && !v->settle_req && !repeat) {
+            if (v->cfg.constant_rate && min_interval > 0 && v->current.valid) {
+                /* A still picture keeps the stream's frame rate, as Remote Play does. */
+                struct timespec ts;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += (long)(min_interval + 1000) * 1000L;
+                ts.tv_sec  += ts.tv_nsec / 1000000000L;
+                ts.tv_nsec %= 1000000000L;
+                repeat = pthread_cond_timedwait(&v->mb_cv, &v->mb_mu, &ts) == ETIMEDOUT && !v->has_new && !v->settle_req;
+            } else {
+                pthread_cond_wait(&v->mb_cv, &v->mb_mu);
+            }
         }
         if (v->stop) break;
         bool settle = false;
@@ -167,12 +178,12 @@ static void *worker_main(void *arg) {
             v->pending.valid = false;
             v->has_new = false;
             v->last_emit_us = now;
-        } else {
+        } else if (!repeat) {
             settle = true;
         }
         v->settle_req = false;
         pthread_mutex_unlock(&v->mb_mu);
-        deliver(v, &v->current, settle);
+        deliver(v, &v->current, settle, repeat);
         pthread_mutex_lock(&v->mb_mu);
     }
     pthread_mutex_unlock(&v->mb_mu);

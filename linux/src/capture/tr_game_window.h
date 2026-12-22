@@ -14,3 +14,7 @@ bool tr_capture_game_window(void);
  * its X window id, or 1 for a game drawing without XWayland. 0 otherwise.
  * current is the id being streamed. */
 uint64_t tr_game_window_focused(uint64_t current);
+/* Activate the game's X window again (not Big Picture, not a Wayland game). */
+void tr_game_window_refocus(uint64_t window);
+/* The newest window of a game, focused or not; 0 if none. */
+uint64_t tr_game_window_find(void);

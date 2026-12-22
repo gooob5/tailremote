@@ -23,6 +23,7 @@ typedef struct {
     uint32_t node_id;      /* PipeWire node to consume */
     int      pw_fd;        /* portal remote fd (>= 0, ownership transferred), or -1 for default daemon */
     int      target_fps;   /* max framerate requested */
+    int constant_rate; /* repeat the last picture while nothing changes (game streaming) */
     int      fixed_width;  /* > 0: offer only this size (drives Mutter virtual monitor size) */
     int      fixed_height;
 } tr_pw_video_cfg_t;

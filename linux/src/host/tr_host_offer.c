@@ -403,6 +403,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->max_capture_width = max_capture_w;
     s->max_capture_height = max_capture_h;
 
+    /* Before the first frame: a game viewer must never be shown the desktop. */
+    tr_capture_set_game_window(quick_leave || tr_settings_load_steam_on_connect());
     tr_capture_t *new_cap = tr_host_create_capture(s);
     if (!new_cap || tr_capture_start(new_cap) != 0) {
         if (new_cap) tr_capture_destroy(new_cap);
@@ -467,8 +469,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_unlock(&host->mu);
     if (need_wake) tr_host_wake_reaper(host);
 
-    if (published) tr_capture_set_game_window(launch_steam || tr_settings_load_steam_on_connect());
-    if (published && quick_leave) {
+        if (published && quick_leave) {
         tr_steam_fps_cap(60);
         tr_mic_open(); /* there before the game, so it can be picked */
     }

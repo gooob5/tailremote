@@ -109,7 +109,8 @@ static bool open_window(gcap_t *g, uint64_t win) {
     int mode = atomic_load(&g->show_cursor) ? TR_MUTTER_CURSOR_EMBEDDED : TR_MUTTER_CURSOR_HIDDEN;
     tr_mutter_session_t *s = tr_mutter_session_open_window(mode);
     if (!s) return false;
-    tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps };
+    tr_pw_video_cfg_t cfg = { .node_id = tr_mutter_session_node_id(s), .pw_fd = -1, .target_fps = g->fps,
+                              .constant_rate = true };
     tr_pw_video_t *v = tr_pw_video_create(&cfg);
     if (!v) {
         tr_mutter_session_unref(s);
@@ -186,13 +187,18 @@ static void *supervisor_main(void *arg) {
         bool want_reopen = atomic_exchange(&g->reopen, false);
         if (!g->is_virtual && tr_capture_game_window()) {
             /* Never the monitor: nothing is shown until Steam or the game has a window in front. */
-            if (opened && (want_reopen || stream_broken(g))) {
+            if (opened && (!g->window || want_reopen || stream_broken(g))) { /* never keep a monitor */
                 close_stream(g);
                 opened = false;
                 g->window = 0;
             }
             uint64_t win = tr_game_window_focused(opened ? g->window : 0);
             if (win && (!opened || win != g->window) && open_window(g, win)) opened = true;
+            /* Something else took the game's focus (a popup): give it back, or the game stalls. */
+            if (!win) {
+                uint64_t game = tr_game_window_find();
+                if (game) tr_game_window_refocus(game);
+            }
             if (opened && g->video) {
                 int w = 0, h = 0;
                 tr_pw_video_get_size(g->video, &w, &h);
