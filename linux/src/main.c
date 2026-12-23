@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "cmd_copy.h"
+#include "tr_proc.h"
 #include "tr_desktop.h"
 #include "panel/tr_panel.h"
 #include "tr_tailscale.h"
@@ -80,6 +81,9 @@ static void print_help(void) {
         "  tailremote set steam-on-connect on|off\n"
         "                              Open Steam Big Picture when the first viewer connects\n"
         "                              (default off; a viewer can ask with ?steam=1 instead)\n"
+        "  tailremote steam-setup      One-time steps for games on a Steam Deck (--help: options)\n"
+        "  tailremote recordings ...   Read recordings of streams: list, show, ...\n"
+        "  tailremote game-settings .. Deck settings for games: list, show, on, off, restore, ...\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -382,6 +386,24 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
         return "linux/hyprland";
     }
     return "linux/wayland";
+}
+
+/* Hand over to one of the helper scripts (linux/tools). */
+static int cmd_tool(const char *name, int argc, char **argv) {
+    char path[600];
+    char *args[34];
+    int n = 0;
+    if (!tr_proc_tool_path(path, sizeof(path), name)) {
+        fprintf(stderr, "%s is not installed.\n", name);
+        return 1;
+    }
+    args[n++] = (char *)(strstr(name, ".py") ? "/usr/bin/python3" : "/bin/sh");
+    args[n++] = path;
+    for (int i = 0; i < argc && n < 33; i++) args[n++] = argv[i];
+    args[n] = NULL;
+    execv(args[0], args);
+    perror(args[0]);
+    return 1;
 }
 
 static int cmd_status(int argc, char **argv) {
@@ -771,6 +793,9 @@ int main(int argc, char **argv) {
                         "       tailremote set steam-on-connect on|off\n");
         return 2;
     }
+    if (strcmp(argv[1], "steam-setup") == 0) return cmd_tool("steam-setup.sh", argc - 2, argv + 2);
+    if (strcmp(argv[1], "recordings") == 0) return cmd_tool("trrec.py", argc - 2, argv + 2);
+    if (strcmp(argv[1], "game-settings") == 0) return cmd_tool("trprofile.py", argc - 2, argv + 2);
     if (strcmp(argv[1], "update") == 0) {
         bool check_only = argc > 2 && strcmp(argv[2], "--check") == 0;
         if (argc > 2 && !check_only) {

@@ -405,13 +405,12 @@ static int signal_app_procs(const char *appid, int sig) {
     closedir(d);
     return n;
 }
-/* Run ~/.config/tailremote/trsteam.py with plain-word arguments; first output line in out. */
+/* Run trsteam.py (linux/tools) with plain-word arguments; first output line in out. */
 static bool trsteam_run(const char *verb, const char *appid, char *out, size_t cap) {
-    const char *home = getenv("HOME");
-    char cmd[700];
+    char tool[600], cmd[800];
     if (out && cap) out[0] = 0;
-    if (!home || !appid[0] || strspn(appid, "0123456789") != strlen(appid)) return false;
-    snprintf(cmd, sizeof(cmd), "timeout 6 python3 \"%s/.config/tailremote/trsteam.py\" %s %s 2>>/tmp/trsteam.err", home, verb, appid);
+    if (!tr_proc_tool_path(tool, sizeof(tool), "trsteam.py") || !appid[0] || strspn(appid, "0123456789") != strlen(appid)) return false;
+    snprintf(cmd, sizeof(cmd), "timeout 6 python3 \"%s\" %s %s", tool, verb, appid);
     FILE *p = popen(cmd, "r");
     if (!p) return false;
     char tmp[4096];
@@ -822,10 +821,8 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         bool oka = appid[0] && strlen(appid) < 16 && strspn(appid, "0123456789") == strlen(appid) &&
                    strlen(action) < 16 && strspn(action, "0123456789") == strlen(action);
         bool okv = strlen(value) < 40 && strspn(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") == strlen(value);
-        const char *home = getenv("HOME");
-        if (okk && oka && okv && home) {
-            char helper[512];
-            snprintf(helper, sizeof(helper), "%s/.config/tailremote/trsteam.py", home);
+        char helper[600];
+        if (okk && oka && okv && tr_proc_tool_path(helper, sizeof(helper), "trsteam.py")) {
             if (strcmp(kind, "cancel") == 0 && atomic_load(&g_app_watch) && strcmp(appid, g_watch_app) == 0) atomic_store(&g_answer_cancel, true);
             fprintf(stderr, "[tailremote] steam: viewer answered app %s action %s: %s %s\n", appid, action[0] ? action : "?", kind, value);
             pid_t pid = fork();

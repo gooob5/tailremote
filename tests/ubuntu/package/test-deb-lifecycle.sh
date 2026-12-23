@@ -32,6 +32,9 @@ t "binary is PIE + full RELRO + NX stack" bash -c "readelf -h /usr/bin/tailremot
 t "binary has no setuid/setgid bit" bash -c "test ! -u /usr/bin/tailremote && test ! -g /usr/bin/tailremote"
 t "no files owned by non-root" bash -c "! dpkg -L tailremote | xargs -r stat -c '%U' 2>/dev/null | grep -vqx root"
 t "viewer assets installed" test -s /usr/share/tailremote/web/index.html
+t "helper scripts installed" bash -c "cd /usr/share/tailremote/tools && test -x steam-setup.sh && test -s trsteam.py && test -s trcdp.py && test -s trrec.py && test -s trgamelogs.py && test -s trprofile.py && test -s profiles.json"
+t "steam-setup reports" bash -c "HOME=\$(mktemp -d) tailremote steam-setup --help | grep -q -- --controller"
+t "recordings and game-settings run" bash -c "export HOME=\$(mktemp -d); tailremote recordings list && tailremote game-settings list | grep -q 'switched off'"
 t "user unit installed" test -f /usr/lib/systemd/user/tailremote-host.service
 if ! command -v systemd-analyze >/dev/null; then
   skp "systemd-analyze not installed: unit verify"

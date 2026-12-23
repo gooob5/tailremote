@@ -154,20 +154,19 @@ static time_t tr_steam_line_time(const char *line) {
 }
 
 /* Steam's own question for this launch (EULA, launch options, cloud), read from the host's Steam
- * through its local debug port by ~/.config/tailremote/trsteam.py, as one JSON line:
+ * through its local debug port by trsteam.py (linux/tools), as one JSON line:
  *   {"type":"game-state","state":"prompt","request":"ShowEula","actionId":"34",...}
  * The viewer shows it as the Steam Deck's own Remote Play dialog and sends the answer back
  * (steam-prompt-answer). Missing helper or debug port: nothing is sent, and the viewer falls
  * back to showing the host's screen. */
 static bool tr_steam_prompt_describe(const char *appid, const char *action, const char *task, char *out, size_t cap) {
-    const char *home = getenv("HOME");
-    char cmd[700];
+    char tool[600], cmd[800];
     out[0] = 0;
-    if (!home || strspn(appid, "0123456789") != strlen(appid) || strspn(action, "0123456789") != strlen(action) ||
+    if (!tr_proc_tool_path(tool, sizeof(tool), "trsteam.py") || strspn(appid, "0123456789") != strlen(appid) || strspn(action, "0123456789") != strlen(action) ||
         strspn(task, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != strlen(task) || !appid[0])
         return false;
-    snprintf(cmd, sizeof(cmd), "timeout 8 python3 \"%s/.config/tailremote/trsteam.py\" describe %s %s %s 2>>/tmp/trsteam.err",
-             home, appid, action[0] ? action : "0", task);
+    snprintf(cmd, sizeof(cmd), "timeout 8 python3 \"%s\" describe %s %s %s",
+             tool, appid, action[0] ? action : "0", task);
     FILE *p = popen(cmd, "r");
     if (!p) return false;
     if (!fgets(out, (int)cap, p)) out[0] = 0;

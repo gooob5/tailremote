@@ -275,6 +275,19 @@ static bool is_exec_non_dir(const char *path) {
     return access(path, X_OK) == 0 && stat(path, &sb) == 0 && !S_ISDIR(sb.st_mode);
 }
 
+bool tr_proc_tool_path(char *out, size_t cap, const char *name) {
+    static const char *const dirs[] = {"/usr/share/tailremote/tools", "/usr/local/share/tailremote/tools"};
+    const char *home = getenv("HOME");
+    /* The path goes into shell commands inside double quotes. */
+    if (home && !strpbrk(home, "\"$`\\") &&
+        snprintf(out, cap, "%s/.config/tailremote/%s", home, name) < (int)cap && access(out, R_OK) == 0)
+        return true;
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+        if (snprintf(out, cap, "%s/%s", dirs[i], name) < (int)cap && access(out, R_OK) == 0) return true;
+    if (cap) out[0] = 0;
+    return false;
+}
+
 bool tr_proc_find_in_path(const char *cmd) {
     if (!cmd || !cmd[0]) {
         return false;

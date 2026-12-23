@@ -7,7 +7,7 @@
   trprofile.py watch APPID          wait for the game to end, then restore (started by the host)
   trprofile.py restore [APPID]      put this PC's settings back now (every game that isn't running)
   trprofile.py forget APPID         drop what was changed in the game while streaming
-  trprofile.py on|off               use Deck settings at all
+  trprofile.py on|off               use Deck settings at all (off until switched on)
 
 Only single settings are changed, never whole files: some games keep progress in the same file. What is changed in
 the game while streaming is kept for the next stream (~/.config/tailremote/profiles/APPID.json), except size, window
@@ -17,7 +17,7 @@ import base64, fcntl, glob, gzip, hashlib, json, os, re, shutil, struct, subproc
 CONF = os.path.expanduser("~/.config/tailremote")
 STATE = os.path.expanduser("~/.local/state/tailremote/profiles")
 OWN = CONF + "/profiles"
-OFF = CONF + "/profiles-off"
+ON = CONF + "/profiles-on"
 
 
 def rd(p, d=""):
@@ -338,7 +338,7 @@ def apply(appid):
     key, g = find(appid)
     if not g:
         return print(f"no settings for {appid}")
-    if os.path.exists(OFF):
+    if not os.path.exists(ON):
         return print("Deck settings are switched off")
     if running(key, g):
         return print(f"{g['name']} is still running, its settings stay")
@@ -489,10 +489,11 @@ def main(a):
     elif c == "restore":
         restore(a[1] if len(a) > 1 else None)
     elif c == "on":
-        if os.path.exists(OFF):
-            os.unlink(OFF)
+        os.makedirs(CONF, exist_ok=True)
+        open(ON, "w").close()
     elif c == "off":
-        open(OFF, "w").close()
+        if os.path.exists(ON):
+            os.unlink(ON)
     elif c == "forget":
         k = find(a[1])[0]
         if k and os.path.exists(f"{OWN}/{k}.json"):
@@ -500,8 +501,8 @@ def main(a):
     elif c == "list":
         for k, g in games().items():
             print(f"{k:22s} {g['name']:26s} {'IN USE' if os.path.exists(f'{STATE}/{k}.json') else ''} {'own changes' if own(k) else ''}")
-        if os.path.exists(OFF):
-            print("Deck settings are switched off")
+        if not os.path.exists(ON):
+            print("Deck settings are switched off (trprofile.py on)")
     elif c == "show":
         k, g = find(a[1])
         for i, f in enumerate(g["files"] if g else []):

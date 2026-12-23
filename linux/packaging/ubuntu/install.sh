@@ -11,6 +11,7 @@
 #
 # Options:  --version X.Y.Z   install that release instead of the latest
 #           --no-start        install only; do not enable/start the service
+#           --no-steam        do not ask about the Steam Deck steps
 #           --no-tailscale    do not change Tailscale's operator setting
 # Env:      TAILREMOTE_REPO   owner/repo to download from (default: @REPO@)
 #           TAILREMOTE_BASE_URL  download directory override (testing)
@@ -20,12 +21,14 @@ REPO="${TAILREMOTE_REPO:-@REPO@}"
 WANT_VERSION=""
 START=1
 TAILSCALE=1
+STEAM=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) WANT_VERSION="${2:?--version needs a value}"; shift 2 ;;
     --no-start) START=0; shift ;;
+    --no-steam) STEAM=0; shift ;;
     --no-tailscale) TAILSCALE=0; shift ;;
-    -h|--help) sed -n '2,17p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -92,6 +95,17 @@ if [ "$TAILSCALE" = 1 ] && command -v tailscale >/dev/null; then
   fi
 elif [ "$TAILSCALE" = 1 ]; then
   warn "Tailscale is not installed: use Direct Network mode, or install Tailscale (https://tailscale.com/download/linux) for HTTPS access from your tailnet."
+fi
+
+# Games on a Steam Deck: the controller and Steam's launch questions (asks first; can be run again).
+setup="$(tailremote steam-setup --status </dev/null 2>/dev/null || true)"
+if [ "$STEAM" = 1 ] && grep -q '^Steam found: *yes' <<<"$setup"; then
+  if { : </dev/tty; } 2>/dev/null; then
+    say "Steam was found. Two optional steps for playing on a Steam Deck:"
+    tailremote steam-setup </dev/null || warn "not finished; run 'tailremote steam-setup' to try again"
+  else
+    say "For playing on a Steam Deck, run once: tailremote steam-setup"
+  fi
 fi
 
 if [ "$START" = 1 ]; then

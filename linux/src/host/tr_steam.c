@@ -208,15 +208,12 @@ static bool spawn_detached(const char *const *argv) { return spawn_detached_env(
 
 bool tr_steam_spawn(const char *const *argv) { return spawn_detached(argv); }
 
-/* ~/.config/tailremote/trprofile.py swaps in the game's settings for the Deck before it starts; its own
+/* trprofile.py (linux/tools) swaps in the game's settings for the Deck before it starts; its own
  * watcher puts this machine's settings back once the game has ended, whether or not the host still runs. */
 static void profile_apply(const char *appid) {
-    const char *home = getenv("HOME");
-    char cmd[700], line[400];
-    if (!home) return;
-    snprintf(cmd, sizeof(cmd), "%s/.config/tailremote/trprofile.py", home);
-    if (access(cmd, R_OK) != 0) return;
-    snprintf(cmd, sizeof(cmd), "timeout 12 /usr/bin/python3 \"%s/.config/tailremote/trprofile.py\" apply %s 2>&1", home, appid);
+    char tool[600], cmd[700], line[400];
+    if (!tr_proc_tool_path(tool, sizeof(tool), "trprofile.py")) return;
+    snprintf(cmd, sizeof(cmd), "timeout 12 /usr/bin/python3 \"%s\" apply %s 2>&1", tool, appid);
     FILE *p = popen(cmd, "re");
     if (!p) return;
     while (fgets(line, sizeof(line), p)) {
@@ -224,16 +221,13 @@ static void profile_apply(const char *appid) {
         fprintf(stderr, "[tailremote] profile: %s\n", line);
     }
     pclose(p);
-    snprintf(cmd, sizeof(cmd), "%s/.config/tailremote/trprofile.py", home);
-    const char *argv[] = {"/usr/bin/python3", cmd, "watch", appid, NULL};
+    const char *argv[] = {"/usr/bin/python3", tool, "watch", appid, NULL};
     (void)spawn_detached(argv);
 }
 
 void tr_steam_profile_restore(const char *appid) {
-    const char *home = getenv("HOME");
     char script[600];
-    if (!home || snprintf(script, sizeof(script), "%s/.config/tailremote/trprofile.py", home) >= (int)sizeof(script)) return;
-    if (access(script, R_OK) != 0) return;
+    if (!tr_proc_tool_path(script, sizeof(script), "trprofile.py")) return;
     const char *argv[] = {"/usr/bin/python3", script, "restore", appid, NULL};
     (void)spawn_detached(argv);
 }

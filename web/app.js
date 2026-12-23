@@ -98,7 +98,7 @@ function startViewer() {
     (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
   const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
   // A Steam Deck viewer gets its own virtual display of exactly its screen (1280x800)
-  // with the host's real monitors off, whether it opens plain HCPC or Steam Big
+  // with the host's real monitors off, whether it opens the plain desktop or Steam Big
   // Picture. The controls are not touched: the Deck's inputs work as before.
   const deckViewer = !phoneViewer && isDeckViewer(launch, screen.width, screen.height);
   const wantsDeckDisplay = () => deckViewer && host?.virtualSolo === true && !launch.steam;

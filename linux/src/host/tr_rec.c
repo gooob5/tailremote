@@ -1,6 +1,7 @@
 #include "host/tr_rec.h"
 
 #include "host/tr_steam.h"
+#include "tr_proc.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -235,13 +236,13 @@ static bool config_path(char *out, size_t cap, const char *name) {
 
 bool tr_rec_enabled(void) {
     char p[600];
-    return config_path(p, sizeof(p), "rec-off") && access(p, F_OK) != 0;
+    return config_path(p, sizeof(p), "rec-on") && access(p, F_OK) == 0;
 }
 
 bool tr_rec_set_enabled(bool on) {
     char p[600];
-    if (config_path(p, sizeof(p), "rec-off")) {
-        if (on) {
+    if (config_path(p, sizeof(p), "rec-on")) {
+        if (!on) {
             (void)remove(p);
         } else {
             FILE *f = fopen(p, "we");
@@ -263,7 +264,7 @@ void tr_rec_start(const void *owner, const char *kind) {
     const char *home = getenv("HOME");
     char helper[600];
     if (!owner || !home || !tr_rec_enabled()) return;
-    if (!config_path(helper, sizeof(helper), "trrec.py") || access(helper, R_OK) != 0) return;
+    if (!tr_proc_tool_path(helper, sizeof(helper), "trrec.py")) return;
     writer_t *w = (writer_t *)calloc(1, sizeof(*w));
     if (!w) return;
     pthread_cond_init(&w->cv, NULL);

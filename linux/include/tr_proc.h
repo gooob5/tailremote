@@ -11,6 +11,10 @@ extern "C" {
 /* Close all file descriptors >= min_fd. Async-signal-safe after fork(). */
 void tr_proc_close_fds_from(int min_fd);
 
+/* Path of one of the helper scripts (linux/tools): ~/.config/tailremote/NAME if the user has their own,
+ * else the installed one. False if there is none. */
+bool tr_proc_tool_path(char *out, size_t cap, const char *name);
+
 /* Return true if cmd is an executable non-directory in PATH (or at its path if it contains '/'). */
 bool tr_proc_find_in_path(const char *cmd);
 

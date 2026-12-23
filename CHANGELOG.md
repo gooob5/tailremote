@@ -3,6 +3,17 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.3.3 (2026-12-22)
+
+Ubuntu packages from this fork. Everything below is for the Linux host.
+
+### Highlights
+- **Steam Deck**: with the [Decky plugin](https://github.com/gooob5/tailremote-decky), Steam's own Stream button starts the PC's games through TailRemote. Only the game's window is streamed, launch questions are answered on the Deck, and Exit closes the game on the PC.
+- **Controllers**: games see a real Steam Deck controller (trackpads, gyro, back buttons, rumble) and any other controller connected to the Deck.
+- **One-time set-up**: `tailremote steam-setup`, offered by the installer, explains each step and asks first.
+- **Recordings** (off until switched on): video, numbers and logs of both machines, for finding out why a stream was bad.
+- **Game settings for the Deck** (off until switched on): resolution and quality for the Deck's screen while streaming, and the PC's own settings back afterwards.
+
 ## v2.2.0 (2026-12-17)
 
 ### Highlights

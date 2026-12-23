@@ -37,10 +37,12 @@ The installer does the following:
   uses sudo.
 - If Tailscale is installed, runs `sudo tailscale set --operator=$USER`, so
   the host may run `tailscale serve`.
+- If Steam is installed, offers the two one-time steps for playing on a Steam
+  Deck (see "Playing on a Steam Deck"). It explains each and asks first.
 - Starts the user service.
 
-Options: `--version X.Y.Z` installs a specific release; `--no-start` and
-`--no-tailscale` skip those steps.
+Options: `--version X.Y.Z` installs a specific release; `--no-start`,
+`--no-steam` and `--no-tailscale` skip those steps.
 
 **Manual install.** Download
 `tailremote-<version>-ubuntu<release>-<arch>.deb` and `SHA256SUMS.txt` from
@@ -270,21 +272,44 @@ test -w /dev/uinput && echo "gamepads: ok"
 
 The host's `/api/status` reports `gamepads: true` when it can create them.
 
-**Steam Deck (or any SteamOS/Bazzite handheld) as the viewer:** nothing is
-installed on the Deck. Open the host's TailRemote URL in Chrome (Desktop
-Mode, or add Chrome to Steam as a non-Steam game for Game Mode). With the
-automatic virtual display (above) the host renders at the Deck's own
-1280x800 and, on GNOME 50, its refresh rate (90 Hz on the OLED model).
-For Chrome (Flatpak) to see the Deck's controls, run this once in a Deck
-terminal:
+### Playing on a Steam Deck
 
-```bash
-flatpak override --user --filesystem=/run/udev:ro com.google.Chrome
+The Decky plugin [tailremote-decky](https://github.com/gooob5/tailremote-decky)
+puts this PC behind Steam's own **Stream** button on the Deck. It finds the PC
+by itself: both machines only have to be in the same Tailscale network.
+
+On this PC, run once (the installer offers it when Steam is installed):
+
+```sh
+tailremote steam-setup
 ```
 
-In Game Mode, set the controller layout for Chrome to a gamepad layout;
-the trackpads then still work as a mouse (use the Game button for camera
-control).
+It has two steps, explains each and asks first:
+
+- **Controllers** (sudo, once). Games see the real Steam Deck controller, with
+  trackpads, gyro and back buttons. It loads the `vhci-hcd` kernel module at
+  start-up and lets your user plug virtual controllers into it. Without it the
+  Deck's controls arrive as an Xbox 360 controller.
+- **Launch questions.** Steam's launch options, licence agreements and cloud
+  conflicts are answered on the Deck. It turns on Steam's own debugging port on
+  this PC (`127.0.0.1:8080`), through which any program running on this PC can
+  control Steam. Without it TailRemote shows this PC's screen for them.
+
+`tailremote steam-setup --status` shows what is set up and which files to delete
+to take it back.
+
+Two more things are off until you switch them on:
+
+- **Recordings** for finding out why a stream was bad: the stream's video and
+  sound, both machines' numbers, logs and button presses (typed text is left
+  out). Switch it on in the plugin's panel; read them with `tailremote
+  recordings list` and `tailremote recordings show`. They stay on this PC, in
+  `~/.local/share/tailremote/rec`.
+- **Game settings for the Deck** (`tailremote game-settings on`): for the games
+  in `tailremote game-settings list`, resolution and quality suited to the
+  Deck's screen while you stream, and this PC's own settings back when the game
+  ends. Your own games go in `~/.config/tailremote/profiles.json`, in the format
+  of `/usr/share/tailremote/tools/profiles.json`.
 
 ### Launcher URLs, Steam Big Picture and Exit
 
@@ -314,65 +339,6 @@ no pointer to reach the bar: hold **Select + Start** (View + Menu on a Steam
 Deck) on the controller for about 1.2 seconds. That works from the
 browser's gamepad list and from the Steam Deck passthrough; it is only
 active when the page was opened with `mode=game` or `return=`.
-
-What is not covered: Steam, Chrome's behaviour in a Steam kiosk shortcut and
-the Deck's own controller are untested here (no Deck, no x86 Steam). The
-exit chord for the passthrough reads View and Menu from bits 4 and 6 of byte
-9 of the Deck's report, as the Linux `hid-steam` driver does; that is
-unverified on a Deck. The encoders were already tuned for low latency
-(NVENC ultra-low-latency, VAAPI low-delay, one reference frame); no
-end-to-end latency was measured.
-
-**A Steam Deck viewer** (`steam=1`, `res=deck`, or a screen of exactly
-1280x800) gets its own screen whether it opens the plain desktop or Steam Big
-Picture: the host makes a virtual display of 1280x800, turns its real
-monitors off (GNOME on Wayland; the layout is saved and restored exactly) and
-streams that display, with Big Picture on it for `steam=1`. The Deck's
-controls are not touched: it sends its inputs as an ordinary keyboard, mouse
-and gamepad, as it did before. When the last viewer leaves (Exit, the
-Select+Start chord, or a connection that drops for about two seconds) after
-Big Picture was opened, the host asks every game process Steam started to end,
-closes Big Picture and brings the monitors back at once. A plain desktop
-session gives the monitors back after about ten seconds. This is not done
-while the host itself stops, so an update never kills a game. Checked in a
-VM with a stand-in `steam`; not run on a real Deck.
-
-**Steam Deck controller passthrough: switched off since 2.3.0.** It did not
-work well enough (Steam did not open the virtual controller; see the release
-notes of 2.2.7 to 2.2.9, which have the USB version) and the host no longer
-offers it. The text below describes the older, unused code.
-
-**Steam Deck controller passthrough (old, not offered).** The browser's gamepad
-interface only sees an Xbox-style pad: no back buttons, no trackpads, no
-gyro. With passthrough, Chrome on the Deck reads the controller's raw
-reports (WebHID) and the host replays them on a virtual Steam Deck
-controller (Valve 28de:1205), so Steam on the host sees a real Deck
-controller and applies its own Steam Input layouts: the four back buttons,
-both trackpads, gyro and pressure included. Only read-only queries go to
-the real controller; the Deck's own Steam keeps control of it.
-
-- On the host, the user needs write access to `/dev/uhid`, which is
-  root-only on Ubuntu. This one-time rule gives it to the logged-in user
-  (it lets that user's programs create HID devices, as Steam's rules
-  already do for `/dev/uinput`):
-
-  ```bash
-  echo 'KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"' | sudo tee /etc/udev/rules.d/60-tailremote-uhid.rules >/dev/null && sudo udevadm control --reload && sudo udevadm trigger --name-match=uhid && sudo modprobe uhid
-  ```
-
-  Then log out and back in. `/api/status` reports `steamDeck: true` when
-  it is available.
-- On the Deck, Chrome needs the controller's hidraw device:
-
-  ```bash
-  flatpak override --user --device=all --filesystem=/run/udev:ro com.google.Chrome
-  ```
-
-- In the viewer, press **Deck** (it appears once the Deck's controls have
-  been used) and pick the Steam Deck controller in Chrome's list. Chrome
-  remembers it; later connections reopen it without asking. While it is
-  on, the Xbox-style copy of the Deck's controls is not sent, so games do
-  not see two controllers. Press **Deck** again to stop.
 
 ## Wayland vs X11 at a glance
 

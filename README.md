@@ -66,6 +66,8 @@ curl -fsSL https://github.com/gooob5/tailremote/releases/latest/download/install
 
 That's it: it downloads the right package, checks it, installs it, and starts TailRemote. Then run `tailremote status` for your link.
 
+**Playing on a Steam Deck?** Run the line above on an Ubuntu PC that has Steam, say yes to its two Steam Deck steps, then install the [TailRemote plugin](https://github.com/gooob5/tailremote-decky#install) on the Deck. Steam's own **Stream** button then uses TailRemote, and the Deck finds the PC by itself. (Starting games this way needs the Ubuntu host from this repository; from macOS and Windows hosts the Deck can stream the desktop.)
+
 On macOS or Windows, ask your agent to install it:
 
 ```text

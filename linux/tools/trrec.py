@@ -18,6 +18,7 @@ The Deck's system warnings and network messages come with its plugin's log lines
 import csv, glob, gzip, io, json, os, re, shutil, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.dont_write_bytecode = True  # installed, this directory belongs to the package
 import trgamelogs
 
 ROOT = os.path.expanduser("~/.local/share/tailremote/rec")

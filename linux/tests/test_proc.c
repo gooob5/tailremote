@@ -472,7 +472,33 @@ static void test_spawn_detached_path_broken_shebang(void) {
     check_no_zombies();
 }
 
+static void test_tool_path(void) {
+    char home[] = "/tmp/tr_tool_XXXXXX", dir[200], file[300], out[600];
+    CHECK(mkdtemp(home) != NULL);
+    char *old = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    setenv("HOME", home, 1);
+    CHECK(!tr_proc_tool_path(out, sizeof(out), "no-such-tool.py") && out[0] == 0);
+    snprintf(dir, sizeof(dir), "%s/.config", home);
+    CHECK(mkdir(dir, 0700) == 0);
+    snprintf(dir, sizeof(dir), "%s/.config/tailremote", home);
+    CHECK(mkdir(dir, 0700) == 0);
+    snprintf(file, sizeof(file), "%s/own-tool.py", dir);
+    FILE *f = fopen(file, "w");
+    CHECK(f != NULL);
+    fclose(f);
+    CHECK(tr_proc_tool_path(out, sizeof(out), "own-tool.py") && strcmp(out, file) == 0);
+    CHECK(!tr_proc_tool_path(out, 10, "own-tool.py")); /* too small a buffer is no path */
+    unlink(file);
+    rmdir(dir);
+    snprintf(dir, sizeof(dir), "%s/.config", home);
+    rmdir(dir);
+    rmdir(home);
+    if (old) setenv("HOME", old, 1);
+    free(old);
+}
+
 int main(void) {
+    test_tool_path();
     test_capture_normal_and_nonzero();
     test_capture_merge_stderr();
     test_capture_timeout();

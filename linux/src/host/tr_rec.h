@@ -3,9 +3,9 @@
  * Records a game stream for later diagnosis: exactly what was sent (video, audio), what came
  * back (controller reports, the viewer's own measurements) and what happened, all on one clock.
  * Nothing is encoded again and a thread of its own writes, so the stream never waits for the disk.
- * ~/.config/tailremote/trrec.py adds this machine's side while it runs and writes the report after.
+ * trrec.py (linux/tools) adds this machine's side while it runs and writes the report after.
  * Desktop streams are never recorded, and typed letters are never written down.
- * Off with ~/.config/tailremote/rec-off.
+ * Off unless ~/.config/tailremote/rec-on exists (the viewer can switch it).
  */
 #include <stdbool.h>
 #include <stddef.h>

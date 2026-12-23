@@ -65,7 +65,7 @@ def make(d, fault=""):
             x = 33.3 if fault == "gpu" and 20 <= t < 24 else 120.0 if fault == "hitch" and 20 <= t < 20.01 else 16.6
             t += x / 1000
             f.write("%.1f,%.3f,10,%d\n" % (1000 / x, x, t * 1e9))
-    open(d + "/host.log", "w").write(f"{T0 + 5:.6f} HCPC tailremote[1]: [tailremote] steam: app 7 install state 1\n" + (f"{T0 + 31:.6f} HCPC tailremote[1]: Frame encode failed\n" if fault == "hostlog" else ""))
+    open(d + "/host.log", "w").write(f"{T0 + 5:.6f} mypc tailremote[1]: [tailremote] steam: app 7 install state 1\n" + (f"{T0 + 31:.6f} mypc tailremote[1]: Frame encode failed\n" if fault == "hostlog" else ""))
     open(d + "/closed", "w").close()
     if fault in ("fatal", "fatalend", "errors"):
         g = d + "/../src-" + os.path.basename(d) + "/AppData/Local/Game/Saved/Logs"

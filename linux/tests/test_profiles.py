@@ -48,7 +48,8 @@ class Formats(unittest.TestCase):
 class Whole(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp()
-        T.STATE, T.OWN, T.OFF, T.CONF = self.t + "/s", self.t + "/o", self.t + "/off", self.t
+        T.STATE, T.OWN, T.ON, T.CONF = self.t + "/s", self.t + "/o", self.t + "/on", self.t
+        open(T.ON, "w").close()
         self.f = self.t + "/g.ini"
         with open(self.f, "wb") as f:
             f.write(INI)

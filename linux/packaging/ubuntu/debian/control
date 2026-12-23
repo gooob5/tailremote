@@ -22,7 +22,7 @@ Rules-Requires-Root: no
 
 Package: tailremote
 Architecture: amd64 arm64
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3
 Recommends: libopenh264-7 | libopenh264-8 | libopenh264,
             libva2, libva-drm2, libgbm1, libxkbcommon0,
             libcairo2, libpango-1.0-0, libpangocairo-1.0-0,

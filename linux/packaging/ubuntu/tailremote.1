@@ -52,6 +52,18 @@ viewer's screen size and refresh rate, and turn the real monitors off until
 the last viewer leaves; their layout (positions, scale, rotation, modes,
 primary) is then restored. On by default. Applies from the next connection.
 .TP
+.BR steam\-setup " [" \-\-status "|" \-\-yes "|" \-\-controller "|" \-\-questions ]
+One\-time steps for playing this PC's games on a Steam Deck: access to a virtual
+Steam Deck controller (uses
+.BR sudo (8))
+and Steam's launch questions on the Deck. Explains each step and asks first.
+.TP
+.BR recordings " list|show|..."
+Read the recordings of game streams. Recording is off until a viewer switches it on.
+.TP
+.BR game\-settings " list|show|on|off|restore|..."
+Settings suited to the Steam Deck for games while they are streamed. Off by default.
+.TP
 .BR \-\-version ", " \-v
 Print the version.
 .TP

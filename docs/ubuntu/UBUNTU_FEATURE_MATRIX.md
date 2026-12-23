@@ -84,7 +84,7 @@ E2E counts differ between rows because the checks are conditional:
 | lintian (errors and warnings fail) | Clean | Clean |
 | Lifecycle: install, enable, upgrade, reinstall, remove, purge | 29 passed, 1 skipped (desktop-file-validate missing) | 30/30 |
 | `install-ubuntu.sh` | Fresh install, reinstall, `--version`, tampered package rejected, root refused | Not run |
-| Tailscale operator step in the installer | Not verified in a VM; HCPC has real Tailscale | Not verified |
+| Tailscale operator step in the installer | Not verified in a VM; checked on a real PC | Not verified |
 | Release workflow (`ubuntu-packages.yml`) | Not run yet (GitHub Actions) | Not run yet |
 | amd64 packages | GitHub Actions: build, ctest, lintian, lifecycle 25 passed + 1 skipped (as root in the runner; no user manager) | GitHub Actions: same, in an ubuntu:26.04 container |
 

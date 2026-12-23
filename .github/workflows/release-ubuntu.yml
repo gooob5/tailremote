@@ -2,8 +2,8 @@ name: Release (Ubuntu packages only)
 
 # Publishes a GitHub release that carries only the Ubuntu packages and the
 # one-line installer, for repositories that do not run the full signed
-# macOS/Windows release (release.yml), such as a fork. Manual only; creates
-# a draft unless draft=false.
+# macOS/Windows release (release.yml), such as a fork. Runs for a pushed tag
+# vX.Y.Z (published at once) or by hand (a draft unless draft=false).
 #
 # Assets:
 #   tailremote-<version>-ubuntu<release>-<arch>.deb   versioned packages
@@ -12,6 +12,8 @@ name: Release (Ubuntu packages only)
 #   SHA256SUMS.txt                                    checksums of all of the above
 
 on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       version:
@@ -28,13 +30,28 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          VERSION="${VERSION#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   packages:
+    needs: version
     uses: ./.github/workflows/ubuntu-packages.yml
     with:
-      version: ${{ inputs.version }}
+      version: ${{ needs.version.outputs.version }}
 
   publish:
-    needs: packages
+    needs: [version, packages]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,7 +68,7 @@ jobs:
       - name: Aliases, installer, checksums
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
           REPO: ${{ github.repository }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version"; exit 1; }
@@ -72,8 +89,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          DRAFT: ${{ inputs.draft }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
         run: |
           TAG="v${VERSION}"
           # Forks inherit the parent's tags: never attach these packages to a
@@ -100,6 +117,10 @@ jobs:
           \`\`\`
 
           Works on Ubuntu 24.04 and 26.04 (GNOME, KDE Plasma, X11), Intel/AMD and ARM. It downloads the right package, checks it, installs it and starts TailRemote. Then run \`tailremote status\` for your link. Run it as your normal user, not with sudo.
+
+          ### Play on a Steam Deck
+
+          Run the line above on the PC and say yes to its two Steam Deck steps, then install the plugin on the Deck: [tailremote-decky](https://github.com/${GITHUB_REPOSITORY_OWNER}/tailremote-decky#install). The Deck finds this PC by itself.
 
           ### Or download the package
 
