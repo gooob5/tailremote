@@ -324,6 +324,25 @@ static atomic_bool g_viewer_busy;    /* the viewer was only told the host is bus
 static atomic_bool g_keep_game;      /* Disconnect: leave what is running */
 static atomic_bool g_close_forced;   /* "close the host's game" pressed on purpose, even one only joined */
 
+/* The same across a restart of the host, for a game that keeps running meanwhile. */
+static bool game_note(char *out, size_t cap) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || !rt[0]) return false;
+    snprintf(out, cap, "%s/tailremote-game", rt);
+    return true;
+}
+
+static bool viewer_started(void) {
+    char f[256];
+    return atomic_load(&g_viewer_started) || (game_note(f, sizeof(f)) && tr_steam_noted_game_in("/proc", f));
+}
+
+static void viewer_started_no(void) {
+    char f[256];
+    atomic_store(&g_viewer_started, false);
+    if (game_note(f, sizeof(f))) (void)unlink(f);
+}
+
 void tr_host_viewer_keep(void) { atomic_store(&g_keep_game, true); }
 
 void tr_host_viewer_exit(void) {
@@ -527,6 +546,8 @@ static void *app_watch_thread(void *arg) {
         if (n > 0) {
             if (!seen) {
                 started_at = time(NULL);
+                char f[256];
+                if (atomic_load(&g_viewer_started) && game_note(f, sizeof(f))) (void)tr_steam_note_game_in("/proc", f);
                 fprintf(stderr, "[tailremote] steam: the game a viewer started is running\n");
             }
             seen = true;
@@ -546,7 +567,7 @@ static void *app_watch_thread(void *arg) {
         } else if (seen && ++gone >= 3) {
             snprintf(msg, sizeof(msg), "{\"type\":\"game-ended\",\"secs\":%lld}", (long long)(time(NULL) - started_at));
             watch_send(host, msg);
-            atomic_store(&g_viewer_started, false);
+            viewer_started_no();
             fprintf(stderr, "[tailremote] steam: the game a viewer started has exited\n");
             break;
         }
@@ -840,7 +861,7 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
             fprintf(stderr, "[tailremote] steam: viewer chose to close the host's game; signalled %d process(es)\n", n);
         } else if (atomic_load(&g_viewer_busy)) {
             fprintf(stderr, "[tailremote] steam: close ignored: the viewer never joined the host's game\n");
-        } else if (!force && !atomic_load(&g_viewer_started) &&
+        } else if (!force && !viewer_started() &&
                    tr_steam_running_appid(joined, sizeof(joined))) {
             /* Remote Play parity: leaving a game that was only joined leaves it running. */
             fprintf(stderr, "[tailremote] steam: viewer left the joined game %s; left running\n", joined);
@@ -1120,7 +1141,8 @@ void tr_host_game_session_left(tr_host_t *host) {
     pthread_mutex_unlock(&host->mu);
     if (stopping || others) return;
     char running[24] = "";
-    const bool started = atomic_exchange(&g_viewer_started, false);
+    const bool started = viewer_started();
+    viewer_started_no();
     atomic_store(&g_exit_requested, false);
     const bool forced = atomic_exchange(&g_close_forced, false);
     (void)exit_asked;

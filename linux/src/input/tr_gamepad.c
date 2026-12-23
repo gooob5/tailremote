@@ -105,7 +105,7 @@ void tr_new_pad_start(tr_new_pad_t *w, uint64_t now) {
 
 bool tr_new_pad_put(tr_new_pad_t *w, const tr_gamepad_state_t *st) {
     if (!w->until) return false;
-    if (st->buttons) {
+    if (st->buttons && !w->sent) {  /* later ones just go on: quick taps must not add up to a held button */
         w->press = *st;
         w->pressed = true;
     }
@@ -117,6 +117,7 @@ bool tr_new_pad_step(tr_new_pad_t *w, uint64_t now, tr_gamepad_state_t *out) {
     if (!w->until || now < w->until) return false;
     *out = w->pressed ? w->press : w->now;
     w->until = w->pressed ? now + TR_PAD_PRESS_MS : 0;
+    w->sent = true;
     w->pressed = false;
     return true;
 }

@@ -644,6 +644,11 @@ static void test_new_pad(void) {
     CHECK(tr_new_pad_step(&w, 1500 + TR_PAD_PRESS_MS, &out) && out.buttons == 0);
     /* From here on nothing waits. */
     CHECK(!tr_new_pad_put(&w, &a) && !tr_new_pad_step(&w, 9000, &out));
+    /* Quick taps right after it don't keep the button held. */
+    tr_new_pad_start(&w, 1000);
+    CHECK(tr_new_pad_put(&w, &a) && tr_new_pad_step(&w, 1500, &out));
+    CHECK(tr_new_pad_put(&w, &none) && tr_new_pad_put(&w, &a) && tr_new_pad_put(&w, &none));
+    CHECK(tr_new_pad_step(&w, 1580, &out) && out.buttons == 0 && !w.until);
     /* Still held: it stays held. A stick alone just arrives when the pad is ready. */
     tr_new_pad_start(&w, 1000);
     CHECK(tr_new_pad_put(&w, &a) && tr_new_pad_step(&w, 1500, &out) && out.buttons == a.buttons);
@@ -835,9 +840,20 @@ static void test_steam_close_games(void) {
         if (pids[i] == other) saw_other = true;
     }
     CHECK(saw_game && !saw_other);
+    /* Who started it is still known after the host restarted, but not of a later run. */
+    char note[64];
+    snprintf(note, sizeof(note), "%s-note", dir);
+    CHECK(!tr_steam_noted_game_in(dir, note));
+    CHECK(tr_steam_note_game_in(dir, note) && tr_steam_noted_game_in(dir, note));
+    FILE *nf = fopen(note, "w");
+    CHECK(nf != NULL);
+    if (nf) { fprintf(nf, "%d 1\n", (int)game); fclose(nf); } /* same pid, another process */
+    CHECK(!tr_steam_noted_game_in(dir, note));
+    CHECK(tr_steam_note_game_in(dir, note));
     CHECK(tr_steam_signal_games_in(dir, SIGTERM, NULL, 0) == 1);
     int st = 0;
     CHECK(waitpid(game, &st, 0) == game && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
+    CHECK(!tr_steam_noted_game_in(dir, note) && unlink(note) == 0);
     CHECK(kill(other, 0) == 0); /* still alive */
     kill(other, SIGKILL);
     waitpid(other, &st, 0);

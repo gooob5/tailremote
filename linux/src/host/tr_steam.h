@@ -58,6 +58,12 @@ bool tr_steam_launch_bigpicture(void);
  * (up to max). tr_steam_close_session() is the real one: the same, on /proc,
  * and it also sends steam://close/bigpicture. */
 int tr_steam_signal_games_in(const char *proc_dir, int sig, int *pids_out, int max);
+
+/* Notes in `path` which running game a viewer started (its processes and their start times), so that a
+ * restarted host still knows it is not a game of whoever sits at this machine. */
+bool tr_steam_note_game_in(const char *proc_dir, const char *path);
+/* True when a game noted there still runs. */
+bool tr_steam_noted_game_in(const char *proc_dir, const char *path);
 int tr_steam_close_session(void);
 /* Ask every game to end, and force those still there a little later. Big Picture stays. */
 int tr_steam_close_games(void);

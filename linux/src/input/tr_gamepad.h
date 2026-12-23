@@ -63,6 +63,7 @@ void tr_gamepads_destroy(tr_gamepads_t *g);
 typedef struct {
     uint64_t until;  /* 0 = nothing waits */
     bool pressed;    /* `press` is still to be sent */
+    bool sent;       /* it has been */
     tr_gamepad_state_t press, now;
 } tr_new_pad_t;
 void tr_new_pad_start(tr_new_pad_t *w, uint64_t now_ms);

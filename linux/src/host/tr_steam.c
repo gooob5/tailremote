@@ -451,3 +451,44 @@ int tr_steam_close_session(void) {
     fprintf(stderr, "[tailremote] steam: session over; asked %d game process(es) and Big Picture to close\n", n);
     return n;
 }
+
+/* When a process started (field 22 of its stat), 0 when it's gone. */
+static unsigned long long proc_start(const char *proc_dir, int pid) {
+    char path[300], b[1024];
+    snprintf(path, sizeof(path), "%s/%d/stat", proc_dir, pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    const size_t n = fread(b, 1, sizeof(b) - 1, f);
+    fclose(f);
+    b[n] = 0;
+    const char *q = strrchr(b, ')'); /* the name before it can hold anything */
+    unsigned long long t = 0;
+    if (!q || sscanf(q + 1, " %*c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %llu", &t) != 1) return 0;
+    return t;
+}
+
+enum { NOTE_MAX = 64 };
+
+bool tr_steam_note_game_in(const char *proc_dir, const char *path) {
+    int pid[NOTE_MAX];
+    int n = tr_steam_signal_games_in(proc_dir, 0, pid, NOTE_MAX);
+    if (n > NOTE_MAX) n = NOTE_MAX;
+    FILE *f = n > 0 ? fopen(path, "w") : NULL;
+    if (!f) return false;
+    for (int i = 0; i < n; i++) {
+        const unsigned long long t = proc_start(proc_dir, pid[i]);
+        if (t) fprintf(f, "%d %llu\n", pid[i], t);
+    }
+    return fclose(f) == 0;
+}
+
+bool tr_steam_noted_game_in(const char *proc_dir, const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    bool yes = false;
+    int pid;
+    unsigned long long t;
+    while (!yes && fscanf(f, "%d %llu", &pid, &t) == 2) yes = t && proc_start(proc_dir, pid) == t;
+    fclose(f);
+    return yes;
+}
